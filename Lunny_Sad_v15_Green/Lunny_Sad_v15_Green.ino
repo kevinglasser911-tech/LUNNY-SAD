@@ -118,7 +118,7 @@ bool sensorOK=false, rtcOK=false, rtcTimeValid=false, oledOK=false, luxValid=fal
 uint8_t oledI2CAddress=0;
 uint32_t oledTransferErrors=0;
 // OLED settings are stored in a separate EEPROM slot to preserve v9 plant/Wi-Fi configuration.
-struct OledSettings { uint32_t magic; uint8_t showCountdown; uint8_t brightness; uint8_t splash; uint8_t reserved; // OLED hardware: bits 0..1 = 32/64/off, bits 2..3 = auto/3C/3D };
+struct OledSettings { uint32_t magic; uint8_t showCountdown; uint8_t brightness; uint8_t splash; uint8_t reserved; }; // OLED hardware: bits 0..1 = 32/64/off, bits 2..3 = auto/3C/3D
 const uint32_t OLED_SETTINGS_MAGIC=0x4F4C4431UL;
 OledSettings oledCfg={OLED_SETTINGS_MAGIC,1,180,1,0};
 // EEPROM extension appended after all old records; existing config remains compatible.
