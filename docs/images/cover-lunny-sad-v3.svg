@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="570" viewBox="0 0 1120 570" role="img" aria-labelledby="title desc" font-family="Arial, 'Liberation Sans', sans-serif">
+<title id="title">Лунный сад — свет по потребностям растений</title>
+<desc id="desc">Контроллер ESP8266: две фитолампы, 40 профилей растений, расписание, микроклимат, локальное управление с телефона, OLED и OTA. Интерфейс на рисунке демонстрационный.</desc>
+<defs>
+<linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#102b22"/><stop offset="1" stop-color="#284e39"/></linearGradient>
+<radialGradient id="halo"><stop stop-color="#c5e0a7" stop-opacity=".24"/><stop offset="1" stop-color="#c5e0a7" stop-opacity="0"/></radialGradient>
+<linearGradient id="screen" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#f8fcf5"/><stop offset="1" stop-color="#e1eddd"/></linearGradient>
+<linearGradient id="leaf" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#b6d59f"/><stop offset="1" stop-color="#4f966b"/></linearGradient>
+<clipPath id="frame"><rect width="1120" height="570" rx="26"/></clipPath>
+</defs>
+<g clip-path="url(#frame)">
+<rect width="1120" height="570" fill="url(#bg)"/>
+<circle cx="927" cy="170" r="290" fill="url(#halo)"/>
+<g fill="none" stroke="#90b49a" stroke-opacity=".14"><circle cx="910" cy="181" r="167"/><circle cx="910" cy="181" r="206"/></g>
+<g fill="#e1ebc4" opacity=".8"><circle cx="746" cy="69" r="2"/><circle cx="1063" cy="73" r="3"/><circle cx="1058" cy="263" r="2"/><circle cx="712" cy="239" r="2"/><circle cx="1080" cy="177" r="2"/></g>
+<path d="M1041 33a70 70 0 1 0 47 108 65 65 0 0 1-47-108Z" fill="#e3edc5" opacity=".86"/>
+<g transform="translate(1043 252)"><path d="M0 112Q-5 60 3-5M0 75Q-26 50-42 45M0 54Q26 26 48 19" fill="none" stroke="#a2c9a3" stroke-width="4" stroke-linecap="round"/><g fill="url(#leaf)"><path d="M0 75Q-44 78-59 32Q-15 28 0 75Z"/><path d="M0 54Q8 9 56 7Q48 48 0 54Z"/><path d="M1 22Q-24-9 4-36Q28-6 1 22Z"/></g></g>
+<g fill="#d2e7cb"><circle cx="58" cy="52" r="5" fill="#aade9c"/><text x="73" y="58" font-size="17" font-weight="700" letter-spacing="2">LUNNY-SAD / ESP8266</text></g>
+<text x="49" y="146" font-size="76" font-weight="700" letter-spacing="-2" fill="#f8fcf5">Лунный сад</text>
+<text x="52" y="198" font-size="29" font-weight="700" fill="#d9eacb">Свет по потребностям растений</text>
+<g fill="#bbd1c0" font-size="24"><text x="52" y="240">Досвет, расписание и микроклимат</text><text x="52" y="273">в одной панели на вашем телефоне.</text></g>
+<!-- Offline benefit: full-width headline, no narrow badge. -->
+<rect x="50" y="298" width="665" height="65" rx="16" fill="#dbeed2"/>
+<g fill="none" stroke="#286044" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="81" cy="330.5" r="13"/><path d="m74 330 5 5 9-10"/></g>
+<text x="106" y="325" font-size="24" font-weight="700" fill="#214d36">Без облака и интернета</text>
+<text x="106" y="348" font-size="18" fill="#41654a">Локальная работа · обновление OTA</text>
+<g transform="translate(794 38) scale(1.05)">
+<rect x="-7" y="9" width="230" height="325" rx="30" fill="#10261c" opacity=".6"/>
+<rect width="224" height="324" rx="27" fill="#162d23" stroke="#89a995" stroke-width="1.5"/>
+<rect x="8" y="8" width="208" height="308" rx="21" fill="url(#screen)"/>
+<rect x="87" y="14" width="50" height="6" rx="3" fill="#29483a"/>
+<text x="22" y="48" font-size="17" font-weight="700" fill="#224832">Лунный сад</text><circle cx="191" cy="42" r="5" fill="#4a9b5b"/><text x="22" y="65" font-size="11" fill="#64816b">Локальная панель</text>
+<g fill="#fff" stroke="#dce8d9"><rect x="19" y="80" width="90" height="62" rx="10"/><rect x="115" y="80" width="90" height="62" rx="10"/><rect x="19" y="150" width="90" height="58" rx="10"/><rect x="115" y="150" width="90" height="58" rx="10"/><rect x="19" y="216" width="186" height="53" rx="10"/></g>
+<g fill="#63806b" font-size="9.5"><text x="29" y="97">Освещение</text><text x="125" y="97">Температура</text><text x="29" y="167">Влажность</text><text x="125" y="167">Давление</text><text x="29" y="232">Фикус · свет за день</text></g>
+<g fill="#235339" font-weight="700" font-size="19"><text x="29" y="121">8 450</text><text x="125" y="121">23,6°</text><text x="29" y="192">62%</text><text x="125" y="192">1013</text></g><text x="29" y="134" font-size="9" fill="#7a917e">лк</text>
+<rect x="29" y="244" width="133" height="7" rx="3.5" fill="#dcebd8"/><rect x="29" y="244" width="94" height="7" rx="3.5" fill="#63a875"/><text x="171" y="251" font-size="11" fill="#38714a" font-weight="700">71%</text>
+<rect x="19" y="279" width="186" height="27" rx="8" fill="#285c3e"/><g fill="#f0faec" font-size="9.5" font-weight="700"><text x="30" y="296">Обзор</text><text x="75" y="296">Растения</text><text x="133" y="296">Настройки</text></g>
+</g>
+
+<!-- Balanced feature cards: shorter titles, independent body lines. -->
+<g>
+<rect x="48" y="395" width="330" height="112" rx="17" fill="#315440" stroke="#73937a" stroke-opacity=".4"/>
+<rect x="395" y="395" width="330" height="112" rx="17" fill="#315440" stroke="#73937a" stroke-opacity=".4"/>
+<rect x="742" y="395" width="330" height="112" rx="17" fill="#315440" stroke="#73937a" stroke-opacity=".4"/>
+<g stroke="#c4e6b2" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="76" cy="425" r="9"/><path d="M76 412v-4m0 34v-4M63 425h-4m34 0h-4m-22-9-3-3m21 21 3 3m-21-3-3 3m21-21 3-3"/>
+<path d="M423 437v-12m0 0q-17 1-16-16 16 0 16 16m0 0q1-15 16-15-1 16-16 15"/>
+<rect x="765" y="411" width="17" height="28" rx="3"/><path d="M771 415h5m-4 19h3"/>
+</g>
+<g font-size="25" font-weight="700" fill="#f2f8ee"><text x="99" y="432">2 канала света</text><text x="449" y="432">40 растений</text><text x="793" y="432">Веб-панель</text></g>
+<g font-size="19" fill="#cadccb"><text x="67" y="466">Умный досвет</text><text x="67" y="490">и расписание ламп</text><text x="414" y="466">Готовые нормы света</text><text x="414" y="490">и дневная световая доза</text><text x="761" y="466">Управление с телефона</text><text x="761" y="490">Wi-Fi, OLED и датчики</text></g>
+</g>
+<g fill="#c6d9c6" font-size="20"><text x="50" y="545" font-weight="700">USB-установка в браузере</text><circle cx="385" cy="538" r="2.5"/><text x="402" y="545">Без Arduino IDE</text><text x="1071" y="545" text-anchor="end" font-size="17" fill="#adc4ae">v16.3 beta · NodeMCU</text></g>
+</g></svg>
