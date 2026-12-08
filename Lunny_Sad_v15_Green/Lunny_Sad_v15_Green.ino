@@ -705,7 +705,7 @@ void oledCountdownLine(uint8_t y){
   if(!relayState[0]&&!relayState[1]){oledRu(0,y,1,"ЛАМПЫ ВЫКЛ");return;}
   if(!clockValid){oledRu(0,y,1,"НЕТ ВРЕМЕНИ");return;}
   uint32_t left=oledSecondsUntilOff(cachedRtcNow);char b[32];
-  if(left){snprintf(b,sizeof(b),"ДО ВЫКЛ %02lu:%02lu",(unsigned long)min(99UL,left/3600UL),(unsigned long)((left%3600UL)/60UL));oledRu(0,y,1,b);}
+  if(left){snprintf(b,sizeof(b),"ТАЙМЕР %02lu:%02lu",(unsigned long)min(99UL,left/3600UL),(unsigned long)((left%3600UL)/60UL));oledRu(0,y,1,b);}
   else oledRu(0,y,1,"ЛАМПЫ ВКЛ");
 }
 void updateOLED(){
@@ -726,7 +726,7 @@ void updateOLED(){
     uint8_t y=big?14:0;
     if(big){oledRu(0,0,1,"ЛУННЫЙ САД");oledRu(98,0,1,stationReady()?"WI-FI":"ЛОК");oled.drawFastHLine(0,10,128,SSD1306_WHITE);}
     if(clockValid)snprintf(b,sizeof(b),"%02u:%02u",cachedRtcNow.hour(),cachedRtcNow.minute());else strcpy(b,"--:--");
-    oledRu(0,y,2,b);oledRu(74,y,1,relayState[0]?"Л1: ВКЛ":"Л1: ВЫКЛ");oledRu(74,y+8,1,relayState[1]?"Л2: ВКЛ":"Л2: ВЫКЛ");
+    oledRu(0,y,2,b);oledRu(74,y,1,relayState[0]?"Л1 ВКЛ":"Л1 ВЫКЛ");oledRu(74,y+8,1,relayState[1]?"Л2 ВКЛ":"Л2 ВЫКЛ");
     if(big){
       if(ahtDataValid||!oledSkipMissing()){if(ahtDataValid)snprintf(b,sizeof(b),"%.1f°  %.0f%%",(double)airTempC,(double)airHumidity);else strcpy(b,"КЛИМАТ --");oledRu(0,33,1,b);}
       if(luxValid||!oledSkipMissing()){if(luxValid)snprintf(b,sizeof(b),"%lu ЛК",(unsigned long)(luxNow+0.5f));else strcpy(b,"СВЕТ --");oledRu(78,33,1,b);}
@@ -754,7 +754,7 @@ const char* channelReason(uint8_t ch){
   if(!setupFinished)return "Завершите первичную настройку";
   if(otaBusy)return "Обновление прошивки";
   if(allLightsPaused)return "Выключено вручную до следующего дня";
-  if(!clockValid)return "Установите время контроллера";
+  if(!clockValid&&!relayManual[ch])return "Установите время контроллера";
   if(relayManual[ch]){
     uint16_t cap=smartCfg.maxMinutes[ch];
     if(relayManualState[ch]&&cap>0&&smartCfg.dailySeconds[ch]>=((uint32_t)cap*60UL))return "Достигнут суточный лимит";
@@ -836,6 +836,7 @@ void statusCacheRebuild(){
   }
   statusAppend(",\"oledCountdown\":%u,\"oledBrightness\":%u,\"oledSplash\":%u,\"oledAwake\":%s",(unsigned)oledCfg.showCountdown,(unsigned)oledCfg.brightness,(unsigned)oledCfg.splash,oledAwake?"true":"false");
   statusAppend(",\"oledPageMode\":%u,\"oledCurrentPage\":%u,\"oledRotateSeconds\":%u,\"oledSleepMinutes\":%u,\"oledNightEnabled\":%u,\"oledNightBrightness\":%u,\"oledNightStart\":%u,\"oledNightEnd\":%u",(unsigned)oledAdv.pageMode,(unsigned)(oledAdv.pageMode==3?oledPage:oledAdv.pageMode),(unsigned)oledAdv.rotateSeconds,(unsigned)oledAdv.sleepMinutes,(unsigned)oledAdv.nightEnabled,(unsigned)oledAdv.nightBrightness,(unsigned)oledAdv.nightStart,(unsigned)oledAdv.nightEnd);
+  statusAppend(",\"oledTimerSec\":%lu",(unsigned long)oledSecondsUntilOff(cachedRtcNow));
   statusAppend(",\"oledSize\":%u,\"oledAddress\":%u,\"oledShowIP\":%u,\"oledFlip\":%u,\"oledSkipMissing\":%u",(unsigned)oledSizeChoice(),(unsigned)oledAddressChoice(),(unsigned)oledShowIP(),(unsigned)oledFlipped(),(unsigned)oledSkipMissing());
   statusAppend(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s",(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
   statusAppend(",\"ambientPercent\":%u,\"lampLux1\":%u,\"lampLux2\":%u,\"plantLux1\":%.1f,\"plantLux2\":%.1f",(unsigned)lightEstimate.ambientPercent,(unsigned)lightEstimate.lampLux[0],(unsigned)lightEstimate.lampLux[1],estimatedPlantLux(1),estimatedPlantLux(2));
@@ -1021,7 +1022,7 @@ server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())ret
   persist();
   configureTime();
   ntpSynced=false;
-  server.send(200,"text/plain; charset=utf-8","Часовой пояс сохранён. Показания DS3231 не изменялись.");
+  server.send(200,"text/plain; charset=utf-8","Часовой пояс сохранён. Часовой пояс применяется к сетевому времени. DS3231 и ручные часы не переводятся автоматически.");
  });
  server.on("/api/clock",HTTP_POST,[]{statusCacheDirty=true;
   if(!authorizeWeb())return;
@@ -1032,6 +1033,7 @@ server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())ret
   int n=sscanf(local.c_str(),"%d-%d-%dT%d:%d:%d",&yy,&mo,&dd,&hh,&mm,&ss);
   if(n<5||yy<2024||yy>2099||mo<1||mo>12||dd<1||dd>31||hh<0||hh>23||mm<0||mm>59||ss<0||ss>59){errorApi(400,"Неверная дата или время");return;}
   DateTime entered(yy,mo,dd,hh,mm,ss);if(!entered.isValid()){errorApi(400,"Некорректная дата");return;}
+  if(clockCfg.mode==2||(clockCfg.mode==0&&!rtcTimeValid&&ntpSynced)){clockCfg.mode=1;saveClockSettings();clockModePending=true;}
   pendingClockValue=entered;
   pendingClockSet=true;
   server.send(200,"text/plain; charset=utf-8","Команда установки времени принята. Часы будут обновлены контроллером.");
@@ -1063,8 +1065,8 @@ void setup(){
   if(rtcOK){
     DateTime bootRtc=rtc.now();
     bool rtcLostPower=rtc.lostPower();
-    rtcTimeValid=(bootRtc.year()>=2024&&bootRtc.year()<=2099&&!rtcLostPower);
-    cachedRtcNow=bootRtc;cachedRtcValid=rtcTimeValid;rtcCacheAt=millis();
+    rtcTimeValid=(bootRtc.isValid()&&bootRtc.year()>=2024&&bootRtc.year()<=2099&&!rtcLostPower);
+    cachedRtcNow=bootRtc;cachedRtcValid=rtcTimeValid;rtcCacheAt=0;
     if(rtcLostPower)ntpSynced=false;
   }
   loadLightPause();
@@ -1089,10 +1091,10 @@ void loop(){
   flushPendingWebSettings();
   unsigned long now=millis();
   uint32_t heapNow=ESP.getFreeHeap();if(heapNow<minFreeHeap)minFreeHeap=heapNow;
-  if(clockModePending){clockModePending=false;rtcCacheAt=0;checkNtp();refreshRtcCache();}
+  if(clockModePending){clockModePending=false;if(clockValid)seedSoftwareClock(cachedRtcNow);rtcCacheAt=0;checkNtp();refreshRtcCache();}
   if(pendingClockSet){
     pendingClockSet=false;
-    if(rtcOK){rtc.adjust(pendingClockValue);rtcTimeValid=true;}seedSoftwareClock(pendingClockValue);rtcCacheAt=0;refreshRtcCache();statusCacheDirty=true;automationPending=true;
+    if(rtcOK){Wire.beginTransmission(0x68);if(Wire.endTransmission()==0){rtc.adjust(pendingClockValue);rtcTimeValid=true;}}seedSoftwareClock(pendingClockValue);rtcCacheAt=0;refreshRtcCache();statusCacheDirty=true;automationPending=true;
   }
   if(finishRequested&&!pendingClockSet){
     finishRequested=false;
