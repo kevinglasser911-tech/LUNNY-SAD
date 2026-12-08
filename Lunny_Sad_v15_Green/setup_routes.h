@@ -62,7 +62,7 @@ void setupRoutes(){
       otaExpected=server.header("X-Firmware-Size").toInt();otaWritten=0;
       if(otaExpected<4096||otaExpected>ESP.getFreeSketchSpace()){otaMessage="Недостаточно места или некорректный размер";return;}
       if(!Update.begin(otaExpected,U_FLASH)){otaMessage="Не удалось начать запись";return;}
-      otaBusy=true;allOff();relayTestActive=false;relayTestRequestPending=false;clearManualOverride(0);clearManualOverride(1);
+      otaBusy=true;allOff();clearManualOverride(0);clearManualOverride(1);
     }else if(u.status==UPLOAD_FILE_WRITE && otaBusy){
       if((!otaWritten&&(!u.currentSize||u.buf[0]!=0xe9))||otaWritten+u.currentSize>otaExpected||Update.write(u.buf,u.currentSize)!=u.currentSize){
         Update.end(false);otaBusy=false;otaMessage="Некорректный BIN или ошибка записи";return;
