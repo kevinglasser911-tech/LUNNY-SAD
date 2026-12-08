@@ -11,14 +11,15 @@ void setupJson(const String &s){server.sendHeader("Cache-Control","no-store");se
 void setupRoutes(){
   server.collectHeaders("X-Lunny-Key","X-Firmware-Size");
   server.on("/setup",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",SETUP_WEB);});
+  server.on("/service",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Location","/setup");server.send(302,"text/plain","Setup");return;}server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",SERVICE_WEB);});
   server.on("/api/setup/status",HTTP_GET,[]{
     if(!setupKeyOK())return;
-    String s=F("{\"version\":\"16.1-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"rtc\":");s+=rtcOK&&rtcTimeValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"bench\":");s+=BENCH_OPEN_ACCESS?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
+    String s=F("{\"version\":\"16.2-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"result\":\"");s+=networkResult;s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"rtc\":");s+=rtcOK&&rtcTimeValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"bench\":");s+=BENCH_OPEN_ACCESS?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
   });
   server.on("/api/setup/scan",HTTP_POST,[]{if(!setupKeyOK())return;if(networkTesting||networkRequested||offlineRequested||otaBusy){errorApi(409,"Контроллер занят");return;}scanRequested=true;setupJson("{\"ok\":true}");});
   server.on("/api/setup/networks",HTTP_GET,[]{
     if(!setupKeyOK())return;
-    int n=WiFi.scanComplete();if(scanRequested||n==-1){setupJson("{\"busy\":true}");return;}
+    int n=WiFi.scanComplete();if(scanRequested||n==-1){setupJson("{\"busy\":true}");return;}if(n<0){setupJson("{\"busy\":false,\"failed\":true,\"networks\":[],\"next\":-1}");return;}
     int offset=server.arg("offset").toInt();if(offset<0||offset>n)offset=0;
     int next=offset+12;if(next>n)next=n;
     String j=F("{\"busy\":false,\"networks\":[");bool first=true;
@@ -30,11 +31,11 @@ void setupRoutes(){
     if(networkTesting||networkRequested||offlineRequested||otaBusy||scanRequested||WiFi.scanComplete()==-1){errorApi(409,"Дождитесь окончания операции");return;}
     String s=server.arg("ssid"),p=server.arg("pass");
     if(!s.length()||s.length()>32||p.length()>63||(p.length()&&p.length()<8)){errorApi(400,"Проверьте SSID и пароль (8–63 символа или пустой)");return;}
-    candidateSsid=s;candidatePass=p;networkRequested=true;setupMessage="Подключение запланировано";setupJson("{\"ok\":true}");
+    candidateSsid=s;candidatePass=p;networkResult="connecting";networkRequested=true;setupMessage="Подключение запланировано";setupJson("{\"ok\":true}");
   });
   server.on("/api/setup/offline",HTTP_POST,[]{
-    if(!setupKeyOK())return;if(otaBusy||networkTesting||networkRequested||scanRequested||WiFi.scanComplete()==-1){errorApi(409,"Контроллер занят");return;}
-    offlineRequested=true;setupJson("{\"ok\":true}");
+    if(!setupKeyOK())return;if(otaBusy||networkTesting||networkRequested||offlineRequested){errorApi(409,"Контроллер занят");return;}
+    scanRequested=false;networkResult="connecting";offlineRequested=true;setupJson("{\"ok\":true}");
   });
   server.on("/api/setup/finish",HTTP_POST,[]{
     if(!setupKeyOK())return;
