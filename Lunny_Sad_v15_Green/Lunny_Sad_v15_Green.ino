@@ -990,7 +990,7 @@ void setupApi(){
    int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();
    long on=server.arg("luxOn").toInt(),off=server.arg("luxOff").toInt(),cap=server.arg("maxMinutes").toInt(),mode=server.arg("mode").toInt();
    uint8_t sh,sm,eh,em;
-   if(ch<1||ch>2||days<1||days>127||!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode!=0&&mode!=1)){
+   if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")||!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode!=0&&mode!=1)){
      errorApi(400,"Проверьте время, дни, режим, пороги и лимит");return;
    }
    uint8_t i=(uint8_t)(ch-1);
@@ -1001,7 +1001,7 @@ void setupApi(){
    saveWeeklySettings();saveSmartSettings();persist();automationPending=true;
    server.send(200,"text/plain; charset=utf-8","Расписание и параметры досвета приняты вместе.");
  });
- server.on("/api/channel",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<1||days>127){errorApi(400,"Выберите канал и хотя бы один день недели");return;}ChannelConfig&c=cfg.channels[ch-1];uint8_t sh,sm,eh,em;if(!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)){errorApi(400,"Неверное расписание");return;}c.startHour=sh;c.startMinute=sm;c.endHour=eh;c.endMinute=em;weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Время и дни расписания сохранены.");});
+ server.on("/api/channel",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")){errorApi(400,"Проверьте канал и дни недели");return;}ChannelConfig&c=cfg.channels[ch-1];uint8_t sh,sm,eh,em;if(!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)){errorApi(400,"Неверное расписание");return;}c.startHour=sh;c.startMinute=sm;c.endHour=eh;c.endMinute=em;weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Время и дни расписания сохранены.");});
 server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();if(ch<1||ch>2){errorApi(400,"Канал должен быть 1 или 2");return;}String action=server.arg("state");if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}setManualOverride(ch-1,action=="ON");setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(rtcOK&&rtcTimeValid?"; до ближайшего события расписания.":"; без RTC — до нажатия AUTO."));});
  server.on("/api/clockmode",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;clockCfg.mode=1;saveClockSettings();ntpSynced=false;server.send(200,"text/plain; charset=utf-8","Включён ручной режим. Автоматическая синхронизация времени отключена.");});
  server.on("/api/timezone",HTTP_POST,[]{statusCacheDirty=true;
