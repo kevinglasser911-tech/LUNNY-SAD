@@ -9,6 +9,12 @@
 ![ESP8266](https://img.shields.io/badge/ESP8266-NodeMCU-286447?style=flat-square) ![Arduino](https://img.shields.io/badge/Arduino-IDE-00878f?style=flat-square) ![40](https://img.shields.io/badge/Растения-40_шаблонов-47865a?style=flat-square) ![Web](https://img.shields.io/badge/Web-Локальная_панель-286447?style=flat-square)
 
 [Быстрый старт](#быстрый-старт) · [Обновление](#обновление-прошивки) · [Возможности](#возможности) · [Интерфейс](#веб-интерфейс) · [Подключение](#оборудование-и-подключение)
+## Прошивка через браузер
+
+[![Открыть веб-прошивальщик](https://img.shields.io/badge/USB-Веб_прошивальщик-286447?style=for-the-badge)](https://kevinglasser911-tech.github.io/LUNNY-SAD/)
+
+Установка NodeMCU ESP8266 из Chrome или Edge через USB, без Arduino IDE. Страница станет доступна после включения GitHub Pages и успешной публикации. [Инструкция публикации](web-installer/README.md) · [Резервная сборка](https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/runs/48177817538).
+
 ## Быстрый старт
 
 **v16.3 beta — актуальная тестовая сборка.** Основная ветка `main` пока содержит v15.0.

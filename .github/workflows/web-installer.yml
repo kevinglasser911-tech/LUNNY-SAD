@@ -1,0 +1,91 @@
+name: Publish USB web installer
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web-installer/**'
+      - '.github/workflows/web-installer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lunny-sad-web-installer
+  cancel-in-progress: false
+
+env:
+  FIRMWARE_REF: '98dbd7494fffb497e64aab4001a1898484e60a31'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout tested firmware revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FIRMWARE_REF }}
+          path: firmware-source
+          persist-credentials: false
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: '1.2.2'
+      - name: Install ESP8266 core
+        run: |
+          arduino-cli core update-index --additional-urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+          arduino-cli core install esp8266:esp8266@3.1.2 --additional-urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+      - name: Install libraries
+        run: |
+          arduino-cli lib update-index
+          arduino-cli lib install "BH1750" "RTClib" "Adafruit GFX Library" "Adafruit SSD1306" "Adafruit AHTX0" "Adafruit BMP280 Library" "Adafruit Unified Sensor"
+      - name: Compile NodeMCU firmware
+        run: |
+          test ! -f firmware-source/Lunny_Sad_v15_Green/wifi_config.h
+          arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 --output-dir "$RUNNER_TEMP/lunny-build" firmware-source/Lunny_Sad_v15_Green
+      - name: Prepare site and validate manifest
+        run: |
+          mkdir -p site/firmware
+          cp web-installer/index.html web-installer/icon.svg web-installer/manifest.json site/
+          cp "$RUNNER_TEMP/lunny-build/Lunny_Sad_v15_Green.ino.bin" site/firmware/lunny-sad-esp8266.bin
+          python3 - <<'PY'
+          import json, pathlib
+          root = pathlib.Path('site')
+          manifest = json.loads((root/'manifest.json').read_text())
+          assert manifest['version'] == '16.3 beta'
+          assert len(manifest['builds']) == 1
+          build = manifest['builds'][0]
+          assert build['chipFamily'] == 'ESP8266'
+          assert build['parts'] == [{'path':'firmware/lunny-sad-esp8266.bin','offset':0}]
+          data = (root/build['parts'][0]['path']).read_bytes()
+          assert 4096 <= len(data) < 4*1024*1024 and data[0] == 0xE9
+          print('ESP8266 image:', len(data), 'bytes')
+          PY
+      - name: Upload downloadable installer bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: LUNNY-SAD-web-installer
+          path: site/
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure Pages (enable GitHub Actions source in Settings first)
+        uses: actions/configure-pages@v5
+      - name: Deploy USB installer
+        id: deployment
+        uses: actions/deploy-pages@v4
