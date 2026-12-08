@@ -1,7 +1,11 @@
 #pragma once
 // Included after the existing web helpers; all Wi-Fi changes run in loop().
+bool setupAccessAllowed(){
+  // In bench mode the fixed header is not a password; it rejects ordinary cross-site form posts.
+  return BENCH_OPEN_ACCESS ? server.header("X-Lunny-Key")=="bench" : (cfg.apPass[0] && server.header("X-Lunny-Key")==cfg.apPass);
+}
 bool setupKeyOK(){
-  if(!cfg.apPass[0] || server.header("X-Lunny-Key")!=cfg.apPass){errorApi(403,"Неверный ключ контроллера");return false;}return true;
+  if(!setupAccessAllowed()){errorApi(403,"Доступ к настройкам не разрешён");return false;}return true;
 }
 void setupJson(const String &s){server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",s);}
 void setupRoutes(){
@@ -9,7 +13,7 @@ void setupRoutes(){
   server.on("/setup",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",SETUP_WEB);});
   server.on("/api/setup/status",HTTP_GET,[]{
     if(!setupKeyOK())return;
-    String s=F("{\"version\":\"16.0-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"rtc\":");s+=rtcOK&&rtcTimeValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
+    String s=F("{\"version\":\"16.1-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"rtc\":");s+=rtcOK&&rtcTimeValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"bench\":");s+=BENCH_OPEN_ACCESS?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
   });
   server.on("/api/setup/scan",HTTP_POST,[]{if(!setupKeyOK())return;if(networkTesting||networkRequested||offlineRequested||otaBusy){errorApi(409,"Контроллер занят");return;}scanRequested=true;setupJson("{\"ok\":true}");});
   server.on("/api/setup/networks",HTTP_GET,[]{
@@ -52,7 +56,7 @@ void setupRoutes(){
     HTTPUpload &u=server.upload();
     if(u.status==UPLOAD_FILE_START){
       otaSuccess=false;otaMessage="Обновление отклонено";
-      if(server.header("X-Lunny-Key")!=cfg.apPass||!cfg.apPass[0]||otaBusy||networkTesting||networkRequested||offlineRequested||scanRequested||WiFi.scanComplete()==-1||pendingReboot)return;
+      if(!setupAccessAllowed()||otaBusy||networkTesting||networkRequested||offlineRequested||scanRequested||WiFi.scanComplete()==-1||pendingReboot)return;
       otaExpected=server.header("X-Firmware-Size").toInt();otaWritten=0;
       if(otaExpected<4096||otaExpected>ESP.getFreeSketchSpace()){otaMessage="Недостаточно места или некорректный размер";return;}
       if(!Update.begin(otaExpected,U_FLASH)){otaMessage="Не удалось начать запись";return;}
