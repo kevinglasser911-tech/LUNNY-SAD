@@ -15,7 +15,7 @@ void setupRoutes(){
   server.on("/service",HTTP_GET,[]{server.sendHeader("Location","/update");server.send(302,"text/plain","Update");});
   server.on("/api/setup/status",HTTP_GET,[]{
     if(!setupKeyOK())return;
-    String s=F("{\"version\":\"17.1-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"result\":\"");s+=networkResult;s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"station\":");s+=stationReady()?"true":"false";s+=F(",\"rtc\":");s+=rtcOK&&rtcTimeValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"bench\":");s+=BENCH_OPEN_ACCESS?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
+    String s=F("{\"version\":\"17.2-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"result\":\"");s+=networkResult;s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"station\":");s+=stationReady()?"true":"false";s+=F(",\"rtc\":");s+=clockValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"bench\":");s+=BENCH_OPEN_ACCESS?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
   });
   server.on("/api/setup/scan",HTTP_POST,[]{if(!setupKeyOK())return;if(networkTesting||networkRequested||offlineRequested||otaBusy){errorApi(409,"Контроллер занят");return;}scanRequested=true;setupJson("{\"ok\":true}");});
   server.on("/api/setup/networks",HTTP_GET,[]{
@@ -44,8 +44,7 @@ void setupRoutes(){
     int yy=0,mo=0,dd=0,hh=0,mm=0;String s=server.arg("clock");
     String tz=server.arg("tz");
     if(tz!="CET-1CEST,M3.5.0/2,M10.5.0/3"&&tz!="MSK-3"&&tz!="UTC0"&&tz!="EET-2EEST,M3.5.0/3,M10.5.0/4"){errorApi(400,"Выберите часовой пояс");return;}
-    if(server.arg("skip")=="1"&&!rtcOK){finishWithoutClock=true;pendingSetupTimezone=tz;finishRequested=true;setupJson("{\"ok\":true}");return;}
-    if(!rtcOK){errorApi(409,"DS3231 не найден. Можно продолжить только в режиме мониторинга.");return;}
+    if(server.arg("skip")=="1"){finishWithoutClock=true;pendingSetupTimezone=tz;finishRequested=true;setupJson("{\"ok\":true}");return;}
     if(sscanf(s.c_str(),"%d-%d-%dT%d:%d",&yy,&mo,&dd,&hh,&mm)!=5||yy<2024||yy>2099||mo<1||mo>12||dd<1||dd>31||hh<0||hh>23||mm<0||mm>59){errorApi(400,"Проверьте дату и время");return;}
     DateTime d(yy,mo,dd,hh,mm,0);if(!d.isValid()){errorApi(400,"Некорректная дата");return;}
     pendingSetupTimezone=tz;finishWithoutClock=false;pendingClockValue=d;pendingClockSet=true;finishRequested=true;setupJson("{\"ok\":true}");
