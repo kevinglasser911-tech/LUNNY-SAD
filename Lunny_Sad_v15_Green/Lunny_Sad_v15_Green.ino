@@ -8,6 +8,8 @@
 */
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
+#include <Updater.h>
+#include "setup_page.h"
 #include <Wire.h>
 #include <BH1750.h>
 #include <Adafruit_AHTX0.h>
@@ -171,6 +173,15 @@ uint16_t relayAccountingRemainderMs[2]={0,0}; // Preserve sub-second runtime bet
 float luxNow=0;
 bool ntpSynced=false, staConnected=false, apActive=false;
 bool internetAvailable=false;
+bool setupFinished=false,freshConfig=false,finishRequested=false;
+bool networkRequested=false,networkTesting=false,offlineRequested=false,scanRequested=false;
+bool otaBusy=false,otaSuccess=false;
+uint32_t otaExpected=0,otaWritten=0;
+String otaMessage="Нет обновления",setupMessage="Первый запуск",candidateSsid,candidatePass;
+unsigned long networkStarted=0,apStarted=0;
+const uint32_t SETUP_MAGIC=0x53555031UL;
+struct SetupRecord {uint32_t magic;uint8_t finished;uint8_t reserved[3];};
+
 int8_t lastWifiDisconnect=-1;
 int32_t wifiRssi=0;
 uint8_t wifiChannel=0;
@@ -226,28 +237,22 @@ void defaults(){
 void loadConfig(){
   EEPROM.begin(EEPROM_BYTES);EEPROM.get(0,cfg);
   bool valid=cfg.magic==CFG_MAGIC&&cfg.version==CFG_VERSION&&cfg.plantCount<=MAX_PLANTS&&cfg.crc==calcConfigCrc();
-  if(!valid){defaults();persist();}
-  // Wi-Fi is configured ONLY in this sketch. EEPROM/web credentials are ignored.
-  memset(cfg.wifiSsid,0,sizeof(cfg.wifiSsid));
-  memset(cfg.wifiPass,0,sizeof(cfg.wifiPass));
-  strncpy(cfg.wifiSsid,HOME_WIFI_SSID,sizeof(cfg.wifiSsid)-1);
-  strncpy(cfg.wifiPass,HOME_WIFI_PASSWORD,sizeof(cfg.wifiPass)-1);
-  cfg.apSsid[0]='\0';
-  cfg.apPass[0]='\0';
-  persist();
+  freshConfig=!valid;
+  if(!valid){defaults();cfg.plantCount=0;cfg.nextPlantId=1;memset(cfg.plants,0,sizeof(cfg.plants));persist();}
+  cfg.wifiSsid[32]=0;cfg.wifiPass[64]=0;cfg.apSsid[32]=0;cfg.apPass[63]=0;
+  // Import optional compile-time credentials only on a fresh install.
+  if(freshConfig&&HOME_WIFI_SSID[0]){
+    strncpy(cfg.wifiSsid,HOME_WIFI_SSID,sizeof(cfg.wifiSsid)-1);
+    strncpy(cfg.wifiPass,HOME_WIFI_PASSWORD,sizeof(cfg.wifiPass)-1);persist();
+  }
   if(cfg.timezone[0]==0)strncpy(cfg.timezone,"CET-1CEST,M3.5.0/2,M10.5.0/3",sizeof(cfg.timezone)-1);
   if(strcmp(cfg.timezone,"EET-2EEST,M3.5.0/3,M10.5.0/4")==0){strncpy(cfg.timezone,"CET-1CEST,M3.5.0/2,M10.5.0/3",sizeof(cfg.timezone)-1);persist();}
   bool badChannelMode=false;for(uint8_t ch=0;ch<2;ch++)if(cfg.channels[ch].mode>1){cfg.channels[ch].mode=0;badChannelMode=true;}if(badChannelMode)persist();
-  // Empty AP password is intentional (open network). Invalid legacy values
-  // are cleared instead of silently generating an unexpected password.
-  bool legacyGeneratedPass = strlen(cfg.apPass)==10 && strncmp(cfg.apPass,"PL5-",4)==0;
-  if(legacyGeneratedPass || (cfg.apPass[0] && (strlen(cfg.apPass)<8 || strlen(cfg.apPass)>63))){
-    cfg.apPass[0]='\0';persist();
-  }
+
 }
 String escJson(const char* s){String o;while(*s){char c=*s++;if(c=='"'||c=='\\'){o+='\\';o+=c;}else if((uint8_t)c>=32)o+=c;}return o;}
 String ipString(IPAddress ip){return ip.toString();}
-void setRelay(uint8_t ch,bool on){if(ch>1)return;relayState[ch]=on;digitalWrite(ch==0?RELAY1_PIN:RELAY2_PIN,on?RELAY_ON:RELAY_OFF);}
+void setRelay(uint8_t ch,bool on){if(ch>1)return;if(!setupFinished||otaBusy)on=false;relayState[ch]=on;digitalWrite(ch==0?RELAY1_PIN:RELAY2_PIN,on?RELAY_ON:RELAY_OFF);}
 void allOff(){setRelay(0,false);setRelay(1,false);}
 bool weeklyScheduleActive(const ChannelConfig& c,const DateTime& now,uint8_t ch){
   if(ch>1)return false;
@@ -354,6 +359,7 @@ void setManualOverride(uint8_t ch,bool on){
   relayManualUntil[ch]=(rtcOK&&rtcTimeValid)?nextScheduleBoundary(cfg.channels[ch],cachedRtcNow):0;
 }
 void automation(){
+  if(!setupFinished||otaBusy){allOff();relayAccountingAt=millis();return;}
   // Master OFF has priority over every channel mode.
   if(allLightsPaused){
     DateTime pauseCheck=cachedRtcNow;
@@ -410,24 +416,59 @@ void automation(){
   if(ms-smartPersistAt>=SMART_PERSIST_INTERVAL_MS){saveSmartSettings();}
 }
 bool stationReady(){return WiFi.status()==WL_CONNECTED && WiFi.localIP()[0]!=0;}
-bool apSubnetConflict(IPAddress candidate){(void)candidate;return false;}
-String wifiStatus(){if(staConnected&&stationReady())return internetAvailable?"HOME+NET":"HOME";return "OFFLINE";}
-String currentIp(){return (staConnected&&stationReady())?ipString(WiFi.localIP()):String("0.0.0.0");}
-void startAP(){apActive=false;} // Access point intentionally disabled.
-void refreshAPAddressIfNeeded(){apActive=false;}
-void stopAP(){apActive=false;}
+bool apSubnetConflict(IPAddress candidate){return candidate[0]==192&&candidate[1]==168&&candidate[2]==4;}
+String wifiStatus(){if(stationReady())return internetAvailable?"HOME+NET":"HOME";return apActive?"AP":"OFFLINE";}
+String currentIp(){return stationReady()?ipString(WiFi.localIP()):(apActive?ipString(WiFi.softAPIP()):String("0.0.0.0"));}
+void startAP(){
+  if(apActive)return;
+  WiFi.mode(WIFI_AP_STA);
+  apActive=WiFi.softAP(cfg.apSsid,cfg.apPass);
+  if(apActive){apStarted=millis();oledRedrawPending=true;Serial.printf("Setup AP: %s / key: %s / http://192.168.4.1\\n",cfg.apSsid,cfg.apPass);}
+}
+void refreshAPAddressIfNeeded(){}
+void stopAP(){if(apActive){WiFi.softAPdisconnect(true);WiFi.mode(WIFI_STA);apActive=false;oledRedrawPending=true;}}
 void connectWiFi(){
-  apActive=false;
-  WiFi.persistent(false);
-  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);WiFi.setAutoReconnect(false);WiFi.mode(WIFI_AP_STA);
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
-  WiFi.mode(WIFI_STA);
-  if(!cfg.wifiSsid[0]){
-    wifiLastError="Укажите HOME_WIFI_SSID и HOME_WIFI_PASSWORD в wifi_config.h.";
-    staConnected=false;wifiRetryAt=millis();return;
+  if(strncmp(cfg.apSsid,"LUNNY-",6)!=0||strlen(cfg.apPass)!=12){
+    snprintf(cfg.apSsid,sizeof(cfg.apSsid),"LUNNY-%06X",(unsigned)ESP.getChipId());
+    snprintf(cfg.apPass,sizeof(cfg.apPass),"%08lX%04lX",(unsigned long)ESP.random(),(unsigned long)(ESP.random()&0xffff));persist();
   }
-  WiFi.begin(cfg.wifiSsid,cfg.wifiPass);
+  startAP();
+  if(cfg.wifiSsid[0]){WiFi.begin(cfg.wifiSsid,cfg.wifiPass);setupMessage="Подключение к сохранённой сети";}
+  else setupMessage="Собственная точка доступа";
   wifiRetryAt=millis();
+}
+void networkTick(){
+  unsigned long now=millis();
+  if(otaBusy)return;
+  if(scanRequested){scanRequested=false;WiFi.scanDelete();WiFi.scanNetworks(true,true);}
+  if(offlineRequested){
+    offlineRequested=false;WiFi.disconnect(false);cfg.wifiSsid[0]=0;cfg.wifiPass[0]=0;persist();startAP();
+    setupMessage="Автономный режим";internetAvailable=false;wifiRetryAt=now;
+  }
+  if(networkRequested){
+    networkRequested=false;networkTesting=true;networkStarted=now;startAP();WiFi.disconnect(false);
+    WiFi.begin(candidateSsid.c_str(),candidatePass.c_str());setupMessage="Проверка новой сети";
+  }
+  if(networkTesting){
+    if(stationReady()&&WiFi.SSID()==candidateSsid){
+      if(apSubnetConflict(WiFi.localIP())){WiFi.disconnect(false);networkStarted=now-25000UL;setupMessage="Конфликт подсетей 192.168.4.x";}
+      else {candidateSsid.toCharArray(cfg.wifiSsid,sizeof(cfg.wifiSsid));candidatePass.toCharArray(cfg.wifiPass,sizeof(cfg.wifiPass));persist();networkTesting=false;candidatePass="";candidateSsid="";setupMessage="Новая сеть сохранена";apStarted=now;}
+    }
+    if(networkTesting&&now-networkStarted>=25000UL){
+      networkTesting=false;candidatePass="";candidateSsid="";WiFi.disconnect(false);if(cfg.wifiSsid[0])WiFi.begin(cfg.wifiSsid,cfg.wifiPass);wifiRetryAt=now;setupMessage="Не удалось подключиться; прежняя сеть сохранена";
+    }
+  }
+  if(stationReady()){
+    if(!staConnected){staConnected=true;wifiConnectedAt=now;lastWifiChangeAt=now;wifiRetryCount=0;wifiLastError="";internetAvailable=false;internetCheckAt=0;Serial.print(F("LAN IP: "));Serial.println(WiFi.localIP());}
+    if(setupFinished&&!networkTesting&&apActive&&now-apStarted>=60000UL&&WiFi.softAPgetStationNum()==0)stopAP();
+    if(!networkTesting&&WiFi.scanComplete()!=-1)checkInternet();
+  }else{
+    if(staConnected){staConnected=false;internetAvailable=false;lastWifiDisconnect=(int8_t)WiFi.status();lastWifiChangeAt=now;wifiLastError="Домашний Wi-Fi недоступен";}
+    startAP();
+    if(!networkTesting&&cfg.wifiSsid[0]&&WiFi.scanComplete()!=-1&&now-wifiRetryAt>=WIFI_RETRY_MS){wifiRetryAt=now;WiFi.begin(cfg.wifiSsid,cfg.wifiPass);if(wifiRetryCount<10)wifiRetryCount++;}
+  }
 }
 void configureTime(){setenv("TZ",cfg.timezone,1);tzset();ntpSynced=false;}
 void checkNtp(){
@@ -517,6 +558,14 @@ void loadClockSettings(){
 void saveClockSettings(){clockCfg.magic=CLOCK_SETTINGS_MAGIC;if(handlingHttp){clockSavePending=true;return;}EEPROM.put(clockSettingsOffset(),clockCfg);EEPROM.commit();}
 size_t lightEstimateOffset(){return clockSettingsOffset()+sizeof(ClockSettings);}
 size_t oledAdvancedOffset(){return lightEstimateOffset()+sizeof(LightEstimateSettings);}
+size_t setupOffset(){return oledAdvancedOffset()+sizeof(OledAdvancedSettings);}
+void loadSetupRecord(){
+  SetupRecord r;EEPROM.get(setupOffset(),r);
+  setupFinished=(r.magic==SETUP_MAGIC&&r.finished<=1)?r.finished==1:!freshConfig;
+  if(r.magic!=SETUP_MAGIC||r.finished>1){r={SETUP_MAGIC,(uint8_t)setupFinished,{0,0,0}};EEPROM.put(setupOffset(),r);EEPROM.commit();}
+}
+void saveSetupRecord(){SetupRecord r={SETUP_MAGIC,(uint8_t)setupFinished,{0,0,0}};EEPROM.put(setupOffset(),r);EEPROM.commit();}
+
 static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)<=EEPROM_BYTES,"EEPROM settings overflow");
 void loadOledAdvancedSettings(){
   EEPROM.get(oledAdvancedOffset(),oledAdv);
@@ -619,6 +668,12 @@ void updateOLED(){
   if(oledSplashUntil&&millis()<oledSplashUntil)return;
   oledSplashUntil=0;
   oled.clearDisplay();oled.setTextColor(SSD1306_WHITE);
+  if(apActive&&(!setupFinished||millis()-apStarted<60000UL||(!stationReady()&&millis()%30000UL<6000UL))){
+    oled.setTextSize(1);oled.setCursor(0,0);oled.print(cfg.apSsid);
+    oled.setCursor(0,8);oled.print(F("KEY:"));oled.print(cfg.apPass);
+    oled.setCursor(0,16);oled.print(F("192.168.4.1/setup"));
+    oled.setCursor(0,24);oled.print(F("SETUP / WIFI"));flushOledNoYield();return;
+  }
   uint8_t page=oledAdv.pageMode==3?oledPage:oledAdv.pageMode;
   char line[24];
   if(page==0){
@@ -671,6 +726,8 @@ void updateOLED(){
 String modeName(uint8_t m){return m==0?"AUTO":(m==1?"ON":"OFF");}
 const char* channelReason(uint8_t ch){
   if(ch>1)return "Неизвестный канал";
+  if(!setupFinished)return "Завершите первичную настройку";
+  if(otaBusy)return "Обновление прошивки";
   if(allLightsPaused)return "Выключено вручную до следующего дня";
   if(!rtcOK||!rtcTimeValid)return "Нет корректного времени RTC";
   if(relayManual[ch]){
@@ -731,7 +788,7 @@ void statusCacheRebuild(){
     snprintf(start[ch],sizeof(start[ch]),"%02u:%02u",(unsigned)cfg.channels[ch].startHour,(unsigned)cfg.channels[ch].startMinute);
     snprintf(finish[ch],sizeof(finish[ch]),"%02u:%02u",(unsigned)cfg.channels[ch].endHour,(unsigned)cfg.channels[ch].endMinute);
   }
-  statusAppend("\"ip\":");statusAppendJsonString(ip);
+  statusAppend("\"ip\":");statusAppendJsonString(currentIp().c_str());
   statusAppend(",\"wifi\":");statusAppendJsonString(wifiStatus().c_str());
   statusAppend(",\"ssid\":");statusAppendJsonString(cfg.wifiSsid);
   statusAppend(",\"tz\":");statusAppendJsonString(cfg.timezone);
@@ -807,13 +864,16 @@ void refreshRtcCache(){
   }
 }
 bool authorizeWeb(){
+  if(!setupFinished){errorApi(423,"Завершите настройку на /setup");return false;}
   if(WEB_AUTH_PASSWORD[0] && !server.authenticate(WEB_AUTH_USER,WEB_AUTH_PASSWORD)){
     server.requestAuthentication();return false;
   }
   return true;
 }
+#include "setup_routes.h"
 void setupApi(){
- server.on("/",HTTP_GET,[]{if(!authorizeWeb())return;server.send_P(200,"text/html; charset=utf-8",WEB);});
+ setupRoutes();
+ server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Location","/setup");server.send(302,"text/plain","Setup");return;}if(!authorizeWeb())return;server.send_P(200,"text/html; charset=utf-8",WEB);});
  server.on("/api/status",HTTP_GET,[]{if(!authorizeWeb())return;statusApi();});
  server.on("/api/lights",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String action=server.arg("state");if(action=="OFF"){
    allLightsPaused=true;lightPause.pauseDate=(rtcOK&&rtcTimeValid)?dateKey(cachedRtcNow):0xFFFFFFFFUL;
@@ -968,14 +1028,14 @@ void setup(){
   loadClockSettings();
   loadLightEstimateSettings();
   loadOledAdvancedSettings();oledPage=0;oledPageAt=millis();
-  configureTime();connectWiFi();
+  loadSetupRecord();configureTime();connectWiFi();
   setupApi();
   refreshRtcCache();
   minFreeHeap=ESP.getFreeHeap();
   statusCacheRebuild();
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v15.0 GREEN / PLANT CATALOG / OLED ADVANCED ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v16.0 beta / SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 void loop(){
   refreshRtcCache();
@@ -987,7 +1047,7 @@ void loop(){
   uint32_t heapNow=ESP.getFreeHeap();if(heapNow<minFreeHeap)minFreeHeap=heapNow;
   if(pendingClockSet){
     pendingClockSet=false;
-    if(rtcOK){rtc.adjust(pendingClockValue);cachedRtcNow=pendingClockValue;rtcTimeValid=true;cachedRtcValid=true;rtcCacheAt=now;clockCfg.mode=1;saveClockSettings();ntpSynced=false;automationPending=true;}
+    if(rtcOK){rtc.adjust(pendingClockValue);cachedRtcNow=pendingClockValue;rtcTimeValid=true;cachedRtcValid=true;rtcCacheAt=now;clockCfg.mode=1;saveClockSettings();ntpSynced=false;automationPending=true;if(finishRequested){finishRequested=false;setupFinished=true;saveSetupRecord();setupMessage="Настройка завершена";}}
   }
   if(relayTestRequestPending&&!relayTestActive){
     relayTestRequestPending=false;relayTestPreviousState=relayState[relayTestChannel];setRelay(relayTestChannel,true);relayTestActive=true;relayTestStage=1;relayTestAt=now;
@@ -1044,18 +1104,7 @@ void loop(){
   // Update the selected OLED page while awake; sleep and rotation are handled above.
   // A 2-second refresh is sufficient for minute-resolution time/IP/countdown.
   if(now-oledAt>=2000UL){oledAt=now;updateOLED();}
-  if(stationReady()){
-    if(!staConnected){staConnected=true;wifiConnectedAt=now;lastWifiChangeAt=now;wifiRetryCount=0;wifiLastError="";internetAvailable=false;internetCheckAt=0;}
-    apActive=false;
-    checkNtp();checkInternet();
-  }else{
-    if(staConnected){staConnected=false;internetAvailable=false;lastWifiDisconnect=(int8_t)WiFi.status();lastWifiChangeAt=now;wifiLastError="Потеряно соединение с домашним Wi-Fi. Повторное подключение выполняется автоматически.";}
-    apActive=false;
-    if(now-wifiRetryAt>=WIFI_RETRY_MS){
-      wifiRetryAt=now;
-      if(cfg.wifiSsid[0]){WiFi.mode(WIFI_STA);WiFi.begin(cfg.wifiSsid,cfg.wifiPass);if(wifiRetryCount<10)wifiRetryCount++;}
-    }
-  }
+  networkTick();
   if(statusCacheDirty){statusCacheDirty=false;statusCacheRebuild();}
   yield();
 }
