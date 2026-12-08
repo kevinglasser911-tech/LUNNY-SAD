@@ -1,0 +1,44 @@
+name: Build ESP8266 firmware
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Lunny_Sad_v15_Green/**'
+      - '.github/workflows/build.yml'
+  pull_request:
+    paths:
+      - 'Lunny_Sad_v15_Green/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: '1.2.2'
+      - name: Install ESP8266 core
+        run: |
+          arduino-cli core update-index --additional-urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+          arduino-cli core install esp8266:esp8266@3.1.2 --additional-urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+      - name: Install libraries
+        run: |
+          arduino-cli lib update-index
+          arduino-cli lib install "BH1750" "RTClib" "Adafruit GFX Library" "Adafruit SSD1306" "Adafruit AHTX0" "Adafruit BMP280 Library" "Adafruit Unified Sensor"
+      - name: Compile NodeMCU firmware
+        run: |
+          test ! -f Lunny_Sad_v15_Green/wifi_config.h
+          arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 --output-dir build Lunny_Sad_v15_Green
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LUNNY-SAD-ESP8266
+          path: build/Lunny_Sad_v15_Green.ino.bin
+          if-no-files-found: error
