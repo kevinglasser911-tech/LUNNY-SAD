@@ -10,7 +10,7 @@ void setupRoutes(){
   server.on("/setup",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",SETUP_WEB);});
   server.on("/api/setup/status",HTTP_GET,[]{
     if(!setupKeyOK())return;
-    String s=F("{\"version\":\"16.0-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"rtc\":");s+=rtcOK&&rtcTimeValid?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
+    String s=F("{\"version\":\"16.0-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"rtc\":");s+=rtcOK&&rtcTimeValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
   });
   server.on("/api/setup/scan",HTTP_POST,[]{if(!setupKeyOK())return;if(networkTesting||networkRequested||offlineRequested||otaBusy){errorApi(409,"Контроллер занят");return;}scanRequested=true;setupJson("{\"ok\":true}");});
   server.on("/api/setup/networks",HTTP_GET,[]{
