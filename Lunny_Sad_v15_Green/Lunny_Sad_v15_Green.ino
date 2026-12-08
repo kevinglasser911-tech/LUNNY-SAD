@@ -726,12 +726,12 @@ void updateOLED(){
     uint8_t y=big?14:0;
     if(big){oledRu(0,0,1,"ЛУННЫЙ САД");oledRu(98,0,1,stationReady()?"WI-FI":"ЛОК");oled.drawFastHLine(0,10,128,SSD1306_WHITE);}
     if(clockValid)snprintf(b,sizeof(b),"%02u:%02u",cachedRtcNow.hour(),cachedRtcNow.minute());else strcpy(b,"--:--");
-    oledRu(0,y,2,b);oledRu(74,y,1,relayState[0]?"Л1 ВКЛ":"Л1 ВЫКЛ");oledRu(74,y+8,1,relayState[1]?"Л2 ВКЛ":"Л2 ВЫКЛ");
+    oledRu(0,y,2,b);oledRu(78,y,1,relayState[0]?"Л1 ВКЛ":"Л1 ВЫКЛ");oledRu(78,y+8,1,relayState[1]?"Л2 ВКЛ":"Л2 ВЫКЛ");
     if(big){
       if(ahtDataValid||!oledSkipMissing()){if(ahtDataValid)snprintf(b,sizeof(b),"%.1f°  %.0f%%",(double)airTempC,(double)airHumidity);else strcpy(b,"КЛИМАТ --");oledRu(0,33,1,b);}
       if(luxValid||!oledSkipMissing()){if(luxValid)snprintf(b,sizeof(b),"%lu ЛК",(unsigned long)(luxNow+0.5f));else strcpy(b,"СВЕТ --");oledRu(78,33,1,b);}
       if(oledShowIP()){snprintf(b,sizeof(b),"IP: %s",currentIp().c_str());oledRu(0,44,1,b);}oledCountdownLine(55);
-    }else{if(oledShowIP()){snprintf(b,sizeof(b),"IP: %s",currentIp().c_str());oledRu(0,16,1,b);}oledCountdownLine(24);}
+    }else{if(oledShowIP()){snprintf(b,sizeof(b),"IP: %s",currentIp().c_str());oledRu(0,17,1,b);}oledCountdownLine(25);}
   }else if(page==1){
     oledRu(0,0,1,"ОСВЕЩЁННОСТЬ");if(big)oled.drawFastHLine(0,10,128,SSD1306_WHITE);
     if(sensorOK&&luxValid)snprintf(b,sizeof(b),"%lu ЛК",(unsigned long)(luxNow+0.5f));else strcpy(b,"НЕТ ДАННЫХ");
@@ -1082,7 +1082,7 @@ void setup(){
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v17.2 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v17.3 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 void loop(){
   refreshRtcCache();
