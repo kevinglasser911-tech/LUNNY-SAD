@@ -180,6 +180,7 @@ bool networkRequested=false,networkTesting=false,offlineRequested=false,scanRequ
 bool otaBusy=false,otaSuccess=false;
 uint32_t otaExpected=0,otaWritten=0;
 String otaMessage="Нет обновления",setupMessage="Первый запуск",candidateSsid,candidatePass;
+const char* networkResult="idle";
 unsigned long networkStarted=0,apStarted=0,scanStarted=0;
 bool finishWithoutClock=false;
 String pendingSetupTimezone;
@@ -434,10 +435,10 @@ void stopAP(){if(apActive){WiFi.softAPdisconnect(true);WiFi.mode(WIFI_STA);apAct
 void connectWiFi(){
   WiFi.persistent(false);WiFi.setAutoReconnect(false);WiFi.mode(WIFI_AP_STA);
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
-  if(strncmp(cfg.apSsid,"LUNNY-",6)!=0||strlen(cfg.apPass)!=12){
-    snprintf(cfg.apSsid,sizeof(cfg.apSsid),"LUNNY-%06X",(unsigned)ESP.getChipId());
-    snprintf(cfg.apPass,sizeof(cfg.apPass),"%08lX%04lX",(unsigned long)ESP.random(),(unsigned long)(ESP.random()&0xffff));persist();
-  }
+  bool changed=false;
+  if(strcmp(cfg.apSsid,"LUNNY-SAD")!=0){strcpy(cfg.apSsid,"LUNNY-SAD");changed=true;}
+  if(strlen(cfg.apPass)!=12){snprintf(cfg.apPass,sizeof(cfg.apPass),"%08lX%04lX",(unsigned long)ESP.random(),(unsigned long)(ESP.random()&0xffff));changed=true;}
+  if(changed)persist();
   startAP();
   if(cfg.wifiSsid[0]){WiFi.begin(cfg.wifiSsid,cfg.wifiPass);setupMessage="Подключение к сохранённой сети";}
   else setupMessage="Собственная точка доступа";
@@ -449,9 +450,10 @@ void networkTick(){
   if(otaBusy)return;
   if(scanRequested){scanRequested=false;WiFi.scanDelete();scanStarted=now;WiFi.scanNetworks(true,true);}
   if(scanStarted&&now-scanStarted>90000UL&&WiFi.scanComplete()!=-1){WiFi.scanDelete();scanStarted=0;}
-  if(offlineRequested){
-    offlineRequested=false;WiFi.disconnect(false);cfg.wifiSsid[0]=0;cfg.wifiPass[0]=0;persist();startAP();
-    setupMessage="Автономный режим";internetAvailable=false;wifiRetryAt=now;
+  if(offlineRequested&&WiFi.scanComplete()!=-1){
+    offlineRequested=false;WiFi.scanDelete();scanStarted=0;WiFi.disconnect(false);cfg.wifiSsid[0]=0;cfg.wifiPass[0]=0;persist();startAP();
+    setupMessage="Автономный режим";networkResult="offline";internetAvailable=false;wifiRetryAt=now;
+    if(!setupFinished){finishWithoutClock=true;finishRequested=true;}
   }
   if(networkRequested){
     networkRequested=false;networkTesting=true;networkStarted=now;startAP();WiFi.disconnect(false);
@@ -460,10 +462,10 @@ void networkTick(){
   if(networkTesting){
     if(stationReady()&&WiFi.SSID()==candidateSsid){
       if(apSubnetConflict(WiFi.localIP())){WiFi.disconnect(false);networkStarted=now-25000UL;setupMessage="Конфликт подсетей 192.168.4.x";}
-      else {candidateSsid.toCharArray(cfg.wifiSsid,sizeof(cfg.wifiSsid));candidatePass.toCharArray(cfg.wifiPass,sizeof(cfg.wifiPass));persist();networkTesting=false;candidatePass="";candidateSsid="";setupMessage="Новая сеть сохранена";apStarted=now;}
+      else {candidateSsid.toCharArray(cfg.wifiSsid,sizeof(cfg.wifiSsid));candidatePass.toCharArray(cfg.wifiPass,sizeof(cfg.wifiPass));persist();networkTesting=false;candidatePass="";candidateSsid="";setupMessage="Новая сеть сохранена";networkResult="connected";apStarted=now;if(!setupFinished){finishWithoutClock=true;finishRequested=true;}}
     }
     if(networkTesting&&now-networkStarted>=25000UL){
-      networkTesting=false;candidatePass="";candidateSsid="";WiFi.disconnect(false);if(cfg.wifiSsid[0])WiFi.begin(cfg.wifiSsid,cfg.wifiPass);wifiRetryAt=now;setupMessage="Не удалось подключиться; прежняя сеть сохранена";
+      networkTesting=false;candidatePass="";candidateSsid="";WiFi.disconnect(false);if(cfg.wifiSsid[0])WiFi.begin(cfg.wifiSsid,cfg.wifiPass);wifiRetryAt=now;setupMessage="Не удалось подключиться; прежняя сеть сохранена";networkResult="failed";
     }
   }
   if(stationReady()){
@@ -1041,7 +1043,7 @@ void setup(){
   statusCacheRebuild();
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v16.1 beta / BENCH SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v16.2 beta / SIMPLE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 void loop(){
   refreshRtcCache();
