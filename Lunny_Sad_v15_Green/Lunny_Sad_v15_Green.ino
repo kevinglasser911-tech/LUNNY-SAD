@@ -677,7 +677,7 @@ void wakeOLED(){
 void drawOledSplash(){
   if(!oledOK)return;oled.clearDisplay();
   oled.drawRoundRect(1,1,126,oledHeight-2,4,SSD1306_WHITE);
-  oledRu(11,(oledHeight-14)/2,2,"ЛУННЫЙ САД");
+  oledRu(4,(oledHeight-14)/2,2,"ЛУННЫЙ САД");
   flushOledNoYield();oledSplashUntil=millis()+1800UL;
 }
 // Seconds until the next schedule boundary for an active channel.
@@ -1026,6 +1026,7 @@ server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())ret
  });
  server.on("/api/clock",HTTP_POST,[]{statusCacheDirty=true;
   if(!authorizeWeb())return;
+  if(clockCfg.mode==3&&!rtcOK){errorApi(409,"DS3231 не установлен. Выберите автоматический источник или внутренние часы.");return;}
   // Only an explicitly entered local date/time is accepted.
   String local=server.arg("local");
   if(!local.length()){errorApi(400,"Введите дату и время вручную");return;}
@@ -1098,7 +1099,7 @@ void loop(){
   }
   if(finishRequested&&!pendingClockSet){
     finishRequested=false;
-    if(finishWithoutClock||(clockValid)){
+    if(finishWithoutClock||clockValid){
       if(pendingSetupTimezone.length()){pendingSetupTimezone.toCharArray(cfg.timezone,sizeof(cfg.timezone));configureTime();persist();}
       setupFinished=true;saveSetupRecord();setupMessage="Настройка завершена";automationPending=true;
     }
