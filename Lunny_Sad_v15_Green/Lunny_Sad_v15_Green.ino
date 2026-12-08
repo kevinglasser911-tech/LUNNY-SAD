@@ -471,7 +471,8 @@ void networkTick(){
   if(stationReady()){
     if(!staConnected){staConnected=true;wifiConnectedAt=now;lastWifiChangeAt=now;wifiRetryCount=0;wifiLastError="";internetAvailable=false;internetCheckAt=0;Serial.print(F("LAN IP: "));Serial.println(WiFi.localIP());}
     if(setupFinished&&!networkTesting&&apActive&&now-apStarted>=60000UL&&WiFi.softAPgetStationNum()==0)stopAP();
-    if(!networkTesting&&!scanRequested&&WiFi.scanComplete()!=-1)checkInternet();
+    // Never block commissioning or an active setup AP session with external DNS/TCP.
+    if(setupFinished&&!networkTesting&&!finishRequested&&!scanRequested&&WiFi.scanComplete()!=-1&&now-wifiConnectedAt>=20000UL&&(!apActive||WiFi.softAPgetStationNum()==0))checkInternet();
   }else{
     if(staConnected){staConnected=false;internetAvailable=false;lastWifiDisconnect=(int8_t)WiFi.status();lastWifiChangeAt=now;wifiLastError="Домашний Wi-Fi недоступен";}
     startAP();
@@ -491,12 +492,12 @@ void checkInternet(){
   internetCheckAt=ms;
   // Проверяем DNS и реальный выход наружу по HTTPS-порту.
   IPAddress resolved;
-  bool dnsOk = WiFi.hostByName("connectivitycheck.gstatic.com", resolved)==1;
+  bool dnsOk = WiFi.hostByName("connectivitycheck.gstatic.com", resolved, 700)==1;
   bool tcpOk = false;
   if(dnsOk){
     WiFiClient probe;
     probe.setTimeout(1500);
-    tcpOk = probe.connect(resolved,443);
+    tcpOk = probe.connect(resolved,443,500);
     probe.stop();
   }
   internetAvailable = dnsOk && tcpOk;
@@ -881,7 +882,7 @@ bool authorizeWeb(){
 #include "setup_routes.h"
 void setupApi(){
  setupRoutes();
- server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Location","/setup");server.send(302,"text/plain","Setup");return;}if(!authorizeWeb())return;server.send_P(200,"text/html; charset=utf-8",WEB);});
+ server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",SETUP_WEB);return;}if(!authorizeWeb())return;server.send_P(200,"text/html; charset=utf-8",WEB);});
  server.on("/api/status",HTTP_GET,[]{if(!authorizeWeb())return;statusApi();});
  server.on("/api/lights",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String action=server.arg("state");if(action=="OFF"){
    allLightsPaused=true;lightPause.pauseDate=(rtcOK&&rtcTimeValid)?dateKey(cachedRtcNow):0xFFFFFFFFUL;
@@ -1005,7 +1006,7 @@ server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())ret
 
 
 void setup(){
-  Serial.begin(115200);delay(200);
+  Serial.begin(115200);
   digitalWrite(RELAY1_PIN,RELAY_OFF);digitalWrite(RELAY2_PIN,RELAY_OFF);pinMode(RELAY1_PIN,OUTPUT);pinMode(RELAY2_PIN,OUTPUT);allOff();
   loadConfig();
   Wire.begin(SDA_PIN,SCL_PIN);
@@ -1019,12 +1020,13 @@ void setup(){
   loadWeeklySettings();
   loadSmartSettings();
   if(oledOK){oled.ssd1306_command(SSD1306_SETCONTRAST);oled.ssd1306_command(oledCfg.brightness);oledLastActivity=millis();if(oledCfg.splash)drawOledSplash();}
-  sensorOK=lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
-  // Optional climate sensors share the I2C bus; absence does not block lighting automation.
-  ahtOK=aht20.begin(&Wire);
-  bmpOK=bmp280.begin(0x76);if(!bmpOK)bmpOK=bmp280.begin(0x77);
+  // Probe I2C addresses before slower driver initialization on a bare board.
+  Wire.beginTransmission(0x23);sensorOK=Wire.endTransmission()==0 && lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
+  Wire.beginTransmission(0x38);ahtOK=Wire.endTransmission()==0 && aht20.begin(&Wire);
+  Wire.beginTransmission(0x76);bmpOK=Wire.endTransmission()==0 && bmp280.begin(0x76);
+  if(!bmpOK){Wire.beginTransmission(0x77);bmpOK=Wire.endTransmission()==0 && bmp280.begin(0x77);}
   climateValid=false;climateAt=0;
-  rtcOK=rtc.begin();
+  Wire.beginTransmission(0x68);rtcOK=Wire.endTransmission()==0 && rtc.begin();
   if(rtcOK){
     DateTime bootRtc=rtc.now();
     bool rtcLostPower=rtc.lostPower();
@@ -1041,9 +1043,10 @@ void setup(){
   refreshRtcCache();
   minFreeHeap=ESP.getFreeHeap();
   statusCacheRebuild();
+  Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v16.2 beta / SIMPLE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v16.3 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 void loop(){
   refreshRtcCache();
