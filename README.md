@@ -163,6 +163,12 @@ LUNNY-SAD/
 
 Не публикуйте `wifi_config.h`, резервные копии настроек или бинарные файлы с личными паролями. HTTP Basic-аутентификация опциональна и по умолчанию отключена; даже с паролем HTTP не шифрует трафик. Не открывайте порт контроллера напрямую в Интернет.
 
+## Новая версия · v16.3 beta
+
+![Иллюстрация OTA через браузер](https://raw.githubusercontent.com/kevinglasser911-tech/LUNNY-SAD/v16-setup-ota/docs/images/update.svg)
+
+В [тестовой ветке v16.3](https://github.com/kevinglasser911-tech/LUNNY-SAD/tree/v16-setup-ota) реализованы первый запуск через сеть LUNNY-SAD, локальный режим, настройка Wi-Fi без перекомпиляции и установка BIN через браузер. Перейдите в [инструкцию v16.3](https://github.com/kevinglasser911-tech/LUNNY-SAD/blob/v16-setup-ota/docs/SETUP_V16_RU.md) или [автоматические сборки](https://github.com/kevinglasser911-tech/LUNNY-SAD/actions). Это тестовая сборка для голой платы с открытым доступом; аппаратная проверка не подтверждена. Основная ветка пока содержит v15.0.
+
 ## Планы развития
 
 - [ ] OTA-обновления через GitHub Releases.
