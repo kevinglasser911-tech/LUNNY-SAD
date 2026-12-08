@@ -5,8 +5,7 @@ bool setupKeyOK(){
 }
 void setupJson(const String &s){server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",s);}
 void setupRoutes(){
-  const char* headers[]={"X-Lunny-Key","X-Firmware-Size"};
-  server.collectHeaders(headers,2);
+  server.collectHeaders("X-Lunny-Key","X-Firmware-Size");
   server.on("/setup",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",SETUP_WEB);});
   server.on("/api/setup/status",HTTP_GET,[]{
     if(!setupKeyOK())return;
