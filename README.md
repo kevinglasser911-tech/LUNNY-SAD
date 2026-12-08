@@ -11,7 +11,7 @@
   <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/firmware/lunny-sad-esp8266.bin"><img src="https://img.shields.io/badge/BIN-СКАЧАТЬ-4d7960?style=for-the-badge" alt="Скачать BIN"></a>
 </p>
 
-<p align="center"><strong>ESP8266 · v16.3 beta · без облака · без приложения</strong></p>
+<p align="center"><strong>ESP8266 · v17.0 beta (тестовая ветка) · без облака</strong></p>
 
 > Начать можно с одной платы и USB-кабеля: датчики и OLED для входа в веб-панель не требуются. Полноценная автоматика зависит от подключённого оборудования. Версия тестовая, используйте в доверенной локальной сети.
 
@@ -29,12 +29,12 @@
 | :---: | :--- | :--- |
 | <img src="docs/images/icons/light.svg" width="30" height="30" alt=""> | **Две фитолампы** | Независимое управление двумя каналами, вручную или автоматически. |
 | <img src="docs/images/icons/sun.svg" width="30" height="30" alt=""> | **Умный досвет** | Учитывает естественное освещение и дневную потребность растений. |
-| <img src="docs/images/icons/calendar.svg" width="30" height="30" alt=""> | **Расписание** | Настройка времени и дней недели, ограничение времени работы ламп. |
+| <img src="docs/images/icons/calendar.svg" width="30" height="30" alt=""> | **Расписание** | Выбор дней недели, будни, выходные, отключённое расписание и суточный лимит. |
 | <img src="docs/images/icons/leaf.svg" width="30" height="30" alt=""> | **Каталог растений** | 40 готовых шаблонов; до 30 собственных профилей с индивидуальными целями света. |
 | <img src="docs/images/icons/climate.svg" width="30" height="30" alt=""> | **Микроклимат** | Освещённость, температура, влажность воздуха и атмосферное давление. |
 | <img src="docs/images/icons/web.svg" width="30" height="30" alt=""> | **Управление с телефона** | Адаптивная панель в браузере, настройка карточек, уведомления и диагностика. |
 | <img src="docs/images/icons/wifi.svg" width="30" height="30" alt=""> | **Wi-Fi и автономный режим** | Подключение к роутеру или работа в собственной сети без интернета. |
-| <img src="docs/images/icons/screen.svg" width="30" height="30" alt=""> | **OLED-дисплей** | Показания датчиков и состояние ламп, яркость, ночной режим и автоотключение. |
+| <img src="docs/images/icons/screen.svg" width="30" height="30" alt=""> | **OLED-дисплей** | SSD1306 128×32 и 128×64, яркость, ночной режим, автоотключение и предпросмотр. |
 | <img src="docs/images/icons/clock.svg" width="30" height="30" alt=""> | **Часы реального времени** | Расписание с DS3231 и ручной настройкой времени. |
 | <img src="docs/images/icons/memory.svg" width="30" height="30" alt=""> | **Сохранение настроек** | Профили растений и параметры сохраняются после выключения питания. |
 | <img src="docs/images/icons/update.svg" width="30" height="30" alt=""> | **Обновление через браузер** | После первой установки можно обновлять прошивку из панели контроллера. |
