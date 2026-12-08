@@ -173,6 +173,8 @@ uint16_t relayAccountingRemainderMs[2]={0,0}; // Preserve sub-second runtime bet
 float luxNow=0;
 bool ntpSynced=false, staConnected=false, apActive=false;
 bool internetAvailable=false;
+// Temporary bench mode: no AP password and no setup login. Disable before deployment.
+const bool BENCH_OPEN_ACCESS=true;
 bool setupFinished=false,freshConfig=false,finishRequested=false;
 bool networkRequested=false,networkTesting=false,offlineRequested=false,scanRequested=false;
 bool otaBusy=false,otaSuccess=false;
@@ -424,8 +426,8 @@ String currentIp(){return stationReady()?ipString(WiFi.localIP()):(apActive?ipSt
 void startAP(){
   if(apActive)return;
   WiFi.mode(WIFI_AP_STA);
-  apActive=WiFi.softAP(cfg.apSsid,cfg.apPass);
-  if(apActive){apStarted=millis();oledWakePending=true;oledAwake=true;oledLastActivity=millis();oledRedrawPending=true;Serial.printf("Setup AP: %s / key: %s / http://192.168.4.1\\n",cfg.apSsid,cfg.apPass);}
+  apActive=BENCH_OPEN_ACCESS?WiFi.softAP(cfg.apSsid):WiFi.softAP(cfg.apSsid,cfg.apPass);
+  if(apActive){apStarted=millis();oledWakePending=true;oledAwake=true;oledLastActivity=millis();oledRedrawPending=true;Serial.printf("Setup AP: %s / http://192.168.4.1/setup\n",cfg.apSsid);if(BENCH_OPEN_ACCESS)Serial.println(F("BENCH MODE: OPEN AP / no password"));else Serial.printf("Setup key: %s\n",cfg.apPass);}
 }
 void refreshAPAddressIfNeeded(){}
 void stopAP(){if(apActive){WiFi.softAPdisconnect(true);WiFi.mode(WIFI_STA);apActive=false;oledRedrawPending=true;}}
@@ -674,7 +676,7 @@ void updateOLED(){
   oled.clearDisplay();oled.setTextColor(SSD1306_WHITE);
   if(apActive&&(!setupFinished||millis()-apStarted<60000UL||(!stationReady()&&millis()%30000UL<6000UL))){
     oled.setTextSize(1);oled.setCursor(0,0);oled.print(cfg.apSsid);
-    oled.setCursor(0,8);oled.print(F("KEY:"));oled.print(cfg.apPass);
+    oled.setCursor(0,8);if(BENCH_OPEN_ACCESS)oled.print(F("OPEN / NO PASSWORD"));else{oled.print(F("KEY:"));oled.print(cfg.apPass);}
     oled.setCursor(0,16);oled.print(F("192.168.4.1/setup"));
     oled.setCursor(0,24);oled.print(F("SETUP / WIFI"));flushOledNoYield();return;
   }
@@ -1039,7 +1041,7 @@ void setup(){
   statusCacheRebuild();
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v16.0 beta / SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v16.1 beta / BENCH SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 void loop(){
   refreshRtcCache();
