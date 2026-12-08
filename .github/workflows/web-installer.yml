@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FIRMWARE_REF: '98dbd7494fffb497e64aab4001a1898484e60a31'
+  FIRMWARE_REF: '0f0a7396ed012b6ef04e786305324901ba10e557'
 
 jobs:
   build:
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Checkout tested firmware revision
+      - name: Checkout pinned firmware revision
         uses: actions/checkout@v4
         with:
           ref: ${{ env.FIRMWARE_REF }}
@@ -40,6 +40,22 @@ jobs:
         run: |
           arduino-cli lib update-index
           arduino-cli lib install "BH1750" "RTClib" "Adafruit GFX Library" "Adafruit SSD1306" "Adafruit AHTX0" "Adafruit BMP280 Library" "Adafruit Unified Sensor"
+      - name: Validate embedded browser scripts
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, subprocess, tempfile
+          root = pathlib.Path('firmware-source/Lunny_Sad_v15_Green')
+          for name in ('web_page.h', 'setup_page.h'):
+              source = (root/name).read_text(encoding='utf-8')
+              scripts = re.findall(r'<script>(.*?)</script>', source, re.S)
+              assert scripts, name
+              for js in scripts:
+                  with tempfile.NamedTemporaryFile(mode='w', suffix='.js', encoding='utf-8') as f:
+                      f.write(js)
+                      f.flush()
+                      subprocess.run(['node', '--check', f.name], check=True)
+              print(name, len(scripts), 'scripts checked')
+          PY
       - name: Compile NodeMCU firmware
         run: |
           test ! -f firmware-source/Lunny_Sad_v15_Green/wifi_config.h
@@ -53,7 +69,7 @@ jobs:
           import json, pathlib
           root = pathlib.Path('site')
           manifest = json.loads((root/'manifest.json').read_text())
-          assert manifest['version'] == '16.3 beta'
+          assert manifest['version'] == '17.0 beta'
           assert len(manifest['builds']) == 1
           build = manifest['builds'][0]
           assert build['chipFamily'] == 'ESP8266'
