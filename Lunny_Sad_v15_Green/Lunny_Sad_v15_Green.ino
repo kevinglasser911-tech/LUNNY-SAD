@@ -178,7 +178,9 @@ bool networkRequested=false,networkTesting=false,offlineRequested=false,scanRequ
 bool otaBusy=false,otaSuccess=false;
 uint32_t otaExpected=0,otaWritten=0;
 String otaMessage="Нет обновления",setupMessage="Первый запуск",candidateSsid,candidatePass;
-unsigned long networkStarted=0,apStarted=0;
+unsigned long networkStarted=0,apStarted=0,scanStarted=0;
+bool finishWithoutClock=false;
+String pendingSetupTimezone;
 const uint32_t SETUP_MAGIC=0x53555031UL;
 struct SetupRecord {uint32_t magic;uint8_t finished;uint8_t reserved[3];};
 
@@ -423,7 +425,7 @@ void startAP(){
   if(apActive)return;
   WiFi.mode(WIFI_AP_STA);
   apActive=WiFi.softAP(cfg.apSsid,cfg.apPass);
-  if(apActive){apStarted=millis();oledRedrawPending=true;Serial.printf("Setup AP: %s / key: %s / http://192.168.4.1\\n",cfg.apSsid,cfg.apPass);}
+  if(apActive){apStarted=millis();oledWakePending=true;oledAwake=true;oledLastActivity=millis();oledRedrawPending=true;Serial.printf("Setup AP: %s / key: %s / http://192.168.4.1\\n",cfg.apSsid,cfg.apPass);}
 }
 void refreshAPAddressIfNeeded(){}
 void stopAP(){if(apActive){WiFi.softAPdisconnect(true);WiFi.mode(WIFI_STA);apActive=false;oledRedrawPending=true;}}
@@ -439,10 +441,12 @@ void connectWiFi(){
   else setupMessage="Собственная точка доступа";
   wifiRetryAt=millis();
 }
+void checkInternet();
 void networkTick(){
   unsigned long now=millis();
   if(otaBusy)return;
-  if(scanRequested){scanRequested=false;WiFi.scanDelete();WiFi.scanNetworks(true,true);}
+  if(scanRequested){scanRequested=false;WiFi.scanDelete();scanStarted=now;WiFi.scanNetworks(true,true);}
+  if(scanStarted&&now-scanStarted>90000UL&&WiFi.scanComplete()!=-1){WiFi.scanDelete();scanStarted=0;}
   if(offlineRequested){
     offlineRequested=false;WiFi.disconnect(false);cfg.wifiSsid[0]=0;cfg.wifiPass[0]=0;persist();startAP();
     setupMessage="Автономный режим";internetAvailable=false;wifiRetryAt=now;
@@ -463,7 +467,7 @@ void networkTick(){
   if(stationReady()){
     if(!staConnected){staConnected=true;wifiConnectedAt=now;lastWifiChangeAt=now;wifiRetryCount=0;wifiLastError="";internetAvailable=false;internetCheckAt=0;Serial.print(F("LAN IP: "));Serial.println(WiFi.localIP());}
     if(setupFinished&&!networkTesting&&apActive&&now-apStarted>=60000UL&&WiFi.softAPgetStationNum()==0)stopAP();
-    if(!networkTesting&&WiFi.scanComplete()!=-1)checkInternet();
+    if(!networkTesting&&!scanRequested&&WiFi.scanComplete()!=-1)checkInternet();
   }else{
     if(staConnected){staConnected=false;internetAvailable=false;lastWifiDisconnect=(int8_t)WiFi.status();lastWifiChangeAt=now;wifiLastError="Домашний Wi-Fi недоступен";}
     startAP();
@@ -561,8 +565,8 @@ size_t oledAdvancedOffset(){return lightEstimateOffset()+sizeof(LightEstimateSet
 size_t setupOffset(){return oledAdvancedOffset()+sizeof(OledAdvancedSettings);}
 void loadSetupRecord(){
   SetupRecord r;EEPROM.get(setupOffset(),r);
-  setupFinished=(r.magic==SETUP_MAGIC&&r.finished<=1)?r.finished==1:!freshConfig;
-  if(r.magic!=SETUP_MAGIC||r.finished>1){r={SETUP_MAGIC,(uint8_t)setupFinished,{0,0,0}};EEPROM.put(setupOffset(),r);EEPROM.commit();}
+  setupFinished=!freshConfig&&((r.magic==SETUP_MAGIC&&r.finished<=1)?r.finished==1:true);
+  if(freshConfig||r.magic!=SETUP_MAGIC||r.finished>1){r={SETUP_MAGIC,(uint8_t)setupFinished,{0,0,0}};EEPROM.put(setupOffset(),r);EEPROM.commit();}
 }
 void saveSetupRecord(){SetupRecord r={SETUP_MAGIC,(uint8_t)setupFinished,{0,0,0}};EEPROM.put(setupOffset(),r);EEPROM.commit();}
 
@@ -1047,7 +1051,15 @@ void loop(){
   uint32_t heapNow=ESP.getFreeHeap();if(heapNow<minFreeHeap)minFreeHeap=heapNow;
   if(pendingClockSet){
     pendingClockSet=false;
-    if(rtcOK){rtc.adjust(pendingClockValue);cachedRtcNow=pendingClockValue;rtcTimeValid=true;cachedRtcValid=true;rtcCacheAt=now;clockCfg.mode=1;saveClockSettings();ntpSynced=false;automationPending=true;if(finishRequested){finishRequested=false;setupFinished=true;saveSetupRecord();setupMessage="Настройка завершена";}}
+    if(rtcOK){rtc.adjust(pendingClockValue);cachedRtcNow=pendingClockValue;rtcTimeValid=true;cachedRtcValid=true;rtcCacheAt=now;clockCfg.mode=1;saveClockSettings();ntpSynced=false;automationPending=true;}
+  }
+  if(finishRequested&&!pendingClockSet){
+    finishRequested=false;
+    if(finishWithoutClock||(rtcOK&&rtcTimeValid)){
+      if(pendingSetupTimezone.length()){pendingSetupTimezone.toCharArray(cfg.timezone,sizeof(cfg.timezone));configureTime();persist();}
+      setupFinished=true;saveSetupRecord();setupMessage="Настройка завершена";automationPending=true;
+    }
+    finishWithoutClock=false;pendingSetupTimezone="";
   }
   if(relayTestRequestPending&&!relayTestActive){
     relayTestRequestPending=false;relayTestPreviousState=relayState[relayTestChannel];setRelay(relayTestChannel,true);relayTestActive=true;relayTestStage=1;relayTestAt=now;
@@ -1074,7 +1086,7 @@ void loop(){
     if(oledBrightnessPending||desired!=oledEffectiveContrast){
       oledBrightnessPending=false;oled.ssd1306_command(SSD1306_SETCONTRAST);oled.ssd1306_command(desired);oledEffectiveContrast=desired;
     }
-    if(oledAwake&&oledAdv.sleepMinutes>0&&now-oledLastActivity>=(uint32_t)oledAdv.sleepMinutes*60000UL){
+    if(oledAwake&&!(apActive&&!setupFinished)&&oledAdv.sleepMinutes>0&&now-oledLastActivity>=(uint32_t)oledAdv.sleepMinutes*60000UL){
       oled.ssd1306_command(SSD1306_DISPLAYOFF);oledAwake=false;
     }
     if(oledAwake&&oledAdv.pageMode==3&&now-oledPageAt>=(uint32_t)oledAdv.rotateSeconds*1000UL){
