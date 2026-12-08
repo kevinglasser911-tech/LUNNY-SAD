@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/banner.svg" alt="Лунный сад — две фитолампы, 40 профилей растений, управление с телефона без облака, Wi-Fi, OLED и OTA" width="100%"></p>
+<p align="center"><img src="docs/images/cover-lunny-sad-v3.svg" alt="Лунный сад — две фитолампы, 40 профилей растений, управление с телефона без облака, Wi-Fi, OLED и OTA" width="100%"></p>
 
 # Лунный сад · LUNNY-SAD
 
