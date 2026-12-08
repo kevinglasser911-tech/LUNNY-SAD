@@ -1,0 +1,402 @@
+[
+  {
+    "key": "ficus_benjamina",
+    "name": "Фикус Бенджамина",
+    "icon": "🌳",
+    "class": "bright",
+    "lux_low": 5000,
+    "lux_high": 9000,
+    "goal_lux_hours": 84000,
+    "note": "Яркий рассеянный, без резких перестановок"
+  },
+  {
+    "key": "ficus_elastica",
+    "name": "Фикус каучуконосный",
+    "icon": "🌿",
+    "class": "medium",
+    "lux_low": 3500,
+    "lux_high": 7500,
+    "goal_lux_hours": 66000,
+    "note": "Рассеянный свет, избегать полуденного ожога"
+  },
+  {
+    "key": "pilea",
+    "name": "Пилея (пелея)",
+    "icon": "🍀",
+    "class": "bright",
+    "lux_low": 4500,
+    "lux_high": 8500,
+    "goal_lux_hours": 78000,
+    "note": "Поворачивайте горшок для ровной кроны"
+  },
+  {
+    "key": "oxalis",
+    "name": "Кислица (оксалис)",
+    "icon": "☘️",
+    "class": "bright",
+    "lux_low": 6000,
+    "lux_high": 11000,
+    "goal_lux_hours": 102000,
+    "note": "Для ярких листьев и цветения"
+  },
+  {
+    "key": "violet",
+    "name": "Фиалка (сенполия)",
+    "icon": "🌸",
+    "class": "bright",
+    "lux_low": 5000,
+    "lux_high": 10000,
+    "goal_lux_hours": 90000,
+    "note": "Яркий рассеянный без прямого солнца"
+  },
+  {
+    "key": "gloxinia",
+    "name": "Глоксиния",
+    "icon": "🌺",
+    "class": "bright",
+    "lux_low": 5500,
+    "lux_high": 11000,
+    "goal_lux_hours": 99000,
+    "note": "Во время роста и цветения; в покое норму пересматривают"
+  },
+  {
+    "key": "begonia",
+    "name": "Бегония",
+    "icon": "🌷",
+    "class": "medium",
+    "lux_low": 3500,
+    "lux_high": 7500,
+    "goal_lux_hours": 66000,
+    "note": "Виды отличаются: цветущим нужно больше света"
+  },
+  {
+    "key": "geranium",
+    "name": "Герань (пеларгония)",
+    "icon": "🌼",
+    "class": "sun",
+    "lux_low": 9500,
+    "lux_high": 16000,
+    "goal_lux_hours": 153000,
+    "note": "Светолюбива, больше света для цветения"
+  },
+  {
+    "key": "coleus",
+    "name": "Колеус (калеус)",
+    "icon": "🍁",
+    "class": "bright",
+    "lux_low": 6500,
+    "lux_high": 12000,
+    "goal_lux_hours": 111000,
+    "note": "Окраска листьев ярче при хорошем освещении"
+  },
+  {
+    "key": "dracaena",
+    "name": "Драцена",
+    "icon": "🌴",
+    "class": "medium",
+    "lux_low": 2500,
+    "lux_high": 5500,
+    "goal_lux_hours": 48000,
+    "note": "Подходит умеренный рассеянный свет"
+  },
+  {
+    "key": "lime",
+    "name": "Лайм (комнатный цитрус)",
+    "icon": "🍋",
+    "class": "sun",
+    "lux_low": 12000,
+    "lux_high": 19000,
+    "goal_lux_hours": 186000,
+    "note": "Цитрусу нужно много света, зимой часто требуется досвет"
+  },
+  {
+    "key": "monstera",
+    "name": "Монстера",
+    "icon": "🌿",
+    "class": "medium",
+    "lux_low": 3500,
+    "lux_high": 7500,
+    "goal_lux_hours": 66000,
+    "note": "Без жёсткого полуденного солнца"
+  },
+  {
+    "key": "spathi",
+    "name": "Спатифиллум",
+    "icon": "🤍",
+    "class": "low",
+    "lux_low": 1800,
+    "lux_high": 4500,
+    "goal_lux_hours": 36000,
+    "note": "Переносит полутень, цветёт лучше при большем свете"
+  },
+  {
+    "key": "sansev",
+    "name": "Сансевиерия",
+    "icon": "🪴",
+    "class": "low",
+    "lux_low": 1700,
+    "lux_high": 4500,
+    "goal_lux_hours": 36000,
+    "note": "Теневынослива, активный рост при достаточном свете"
+  },
+  {
+    "key": "orchid",
+    "name": "Орхидея фаленопсис",
+    "icon": "🌸",
+    "class": "medium",
+    "lux_low": 4000,
+    "lux_high": 8500,
+    "goal_lux_hours": 75000,
+    "note": "Большинство домашних фаленопсисов любит яркий рассеянный"
+  },
+  {
+    "key": "philodendron",
+    "name": "Филодендрон",
+    "icon": "🍃",
+    "class": "medium",
+    "lux_low": 3000,
+    "lux_high": 7000,
+    "goal_lux_hours": 60000,
+    "note": "Средний рассеянный свет"
+  },
+  {
+    "key": "pothos",
+    "name": "Эпипремнум (потос)",
+    "icon": "🌱",
+    "class": "low",
+    "lux_low": 2000,
+    "lux_high": 6000,
+    "goal_lux_hours": 48000,
+    "note": "Переносит полутень, пестролистным нужен свет"
+  },
+  {
+    "key": "zz",
+    "name": "Замиокулькас",
+    "icon": "🌿",
+    "class": "low",
+    "lux_low": 1500,
+    "lux_high": 4500,
+    "goal_lux_hours": 36000,
+    "note": "Теневынослив, избегать перелива"
+  },
+  {
+    "key": "aglaonema",
+    "name": "Аглаонема",
+    "icon": "🌾",
+    "class": "low",
+    "lux_low": 1800,
+    "lux_high": 5000,
+    "goal_lux_hours": 42000,
+    "note": "Умеренный свет, пёстрым сортам нужен ярче"
+  },
+  {
+    "key": "chlorophytum",
+    "name": "Хлорофитум",
+    "icon": "🌱",
+    "class": "medium",
+    "lux_low": 3000,
+    "lux_high": 7000,
+    "goal_lux_hours": 60000,
+    "note": "Хорошо растёт при рассеянном освещении"
+  },
+  {
+    "key": "aloe",
+    "name": "Алоэ",
+    "icon": "🌵",
+    "class": "sun",
+    "lux_low": 8500,
+    "lux_high": 16000,
+    "goal_lux_hours": 147000,
+    "note": "Светолюбивый суккулент"
+  },
+  {
+    "key": "cactus",
+    "name": "Кактус",
+    "icon": "🌵",
+    "class": "sun",
+    "lux_low": 10000,
+    "lux_high": 18000,
+    "goal_lux_hours": 168000,
+    "note": "Для большинства пустынных кактусов; лесные отличаются"
+  },
+  {
+    "key": "succulent",
+    "name": "Суккуленты (эхеверия)",
+    "icon": "🪴",
+    "class": "sun",
+    "lux_low": 8000,
+    "lux_high": 16000,
+    "goal_lux_hours": 144000,
+    "note": "Для плотной формы часто нужно много света"
+  },
+  {
+    "key": "alocasia",
+    "name": "Алоказия",
+    "icon": "🌿",
+    "class": "bright",
+    "lux_low": 5000,
+    "lux_high": 9500,
+    "goal_lux_hours": 87000,
+    "note": "Яркий рассеянный, без ожогов"
+  },
+  {
+    "key": "calathea",
+    "name": "Калатея",
+    "icon": "🍃",
+    "class": "low",
+    "lux_low": 2000,
+    "lux_high": 5500,
+    "goal_lux_hours": 45000,
+    "note": "Рассеянный свет, беречь от прямых лучей"
+  },
+  {
+    "key": "anthurium",
+    "name": "Антуриум",
+    "icon": "❤️",
+    "class": "bright",
+    "lux_low": 4500,
+    "lux_high": 8500,
+    "goal_lux_hours": 78000,
+    "note": "Яркий рассеянный для цветения"
+  },
+  {
+    "key": "tradescantia",
+    "name": "Традесканция",
+    "icon": "💜",
+    "class": "medium",
+    "lux_low": 3500,
+    "lux_high": 7500,
+    "goal_lux_hours": 66000,
+    "note": "Разноцветным сортам больше света"
+  },
+  {
+    "key": "ivy",
+    "name": "Плющ (хедера)",
+    "icon": "🍀",
+    "class": "medium",
+    "lux_low": 3500,
+    "lux_high": 8000,
+    "goal_lux_hours": 69000,
+    "note": "Рассеянный свет, прохладнее летом"
+  },
+  {
+    "key": "schefflera",
+    "name": "Шеффлера",
+    "icon": "🌳",
+    "class": "medium",
+    "lux_low": 3500,
+    "lux_high": 7500,
+    "goal_lux_hours": 66000,
+    "note": "Зелёные формы выносят среднее освещение"
+  },
+  {
+    "key": "ficus_lyrata",
+    "name": "Фикус лировидный",
+    "icon": "🌳",
+    "class": "bright",
+    "lux_low": 5500,
+    "lux_high": 10500,
+    "goal_lux_hours": 96000,
+    "note": "Яркий рассеянный свет"
+  },
+  {
+    "key": "lemon",
+    "name": "Лимон комнатный",
+    "icon": "🍋",
+    "class": "sun",
+    "lux_low": 12000,
+    "lux_high": 19000,
+    "goal_lux_hours": 186000,
+    "note": "Цитрус любит много света, особенно зимой"
+  },
+  {
+    "key": "hibiscus",
+    "name": "Гибискус",
+    "icon": "🌺",
+    "class": "sun",
+    "lux_low": 10000,
+    "lux_high": 19000,
+    "goal_lux_hours": 174000,
+    "note": "Много света для бутонов"
+  },
+  {
+    "key": "peperomia",
+    "name": "Пеперомия",
+    "icon": "🌿",
+    "class": "medium",
+    "lux_low": 3000,
+    "lux_high": 6500,
+    "goal_lux_hours": 57000,
+    "note": "Рассеянный свет без перегрева"
+  },
+  {
+    "key": "dieffenbachia",
+    "name": "Диффенбахия",
+    "icon": "🍃",
+    "class": "medium",
+    "lux_low": 2500,
+    "lux_high": 6000,
+    "goal_lux_hours": 51000,
+    "note": "Средний рассеянный свет"
+  },
+  {
+    "key": "nephrolepis",
+    "name": "Нефролепис (папоротник)",
+    "icon": "🌿",
+    "class": "low",
+    "lux_low": 2000,
+    "lux_high": 5000,
+    "goal_lux_hours": 42000,
+    "note": "Рассеянный свет и комфортная влажность"
+  },
+  {
+    "key": "hoya",
+    "name": "Хойя (восковой плющ)",
+    "icon": "🌼",
+    "class": "bright",
+    "lux_low": 5000,
+    "lux_high": 9500,
+    "goal_lux_hours": 87000,
+    "note": "Для цветения полезен более яркий свет"
+  },
+  {
+    "key": "kalanchoe",
+    "name": "Каланхоэ",
+    "icon": "🌼",
+    "class": "sun",
+    "lux_low": 8000,
+    "lux_high": 15000,
+    "goal_lux_hours": 138000,
+    "note": "Цветущее суккулентное растение"
+  },
+  {
+    "key": "cyclamen",
+    "name": "Цикламен",
+    "icon": "🌸",
+    "class": "medium",
+    "lux_low": 3500,
+    "lux_high": 7500,
+    "goal_lux_hours": 66000,
+    "note": "Яркий рассеянный, прохладное содержание"
+  },
+  {
+    "key": "pachira",
+    "name": "Пахира",
+    "icon": "🌳",
+    "class": "medium",
+    "lux_low": 4000,
+    "lux_high": 8500,
+    "goal_lux_hours": 75000,
+    "note": "Яркий рассеянный, без перегрева"
+  },
+  {
+    "key": "seedling",
+    "name": "Рассада",
+    "icon": "🌱",
+    "class": "sun",
+    "lux_low": 8500,
+    "lux_high": 16000,
+    "goal_lux_hours": 147000,
+    "note": "Сильно зависит от культуры и возраста"
+  }
+]
