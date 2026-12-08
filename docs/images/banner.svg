@@ -25,7 +25,7 @@
 <text x="99" y="337" font-size="22" font-weight="700" fill="#eff9ea">Без облака и интернета</text>
 <rect x="470" y="303" width="243" height="53" rx="14" fill="#2b5039" stroke="#628369" stroke-opacity=".75"/>
 <g fill="none" stroke="#cbe6bb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M491 319v17m-6-6 6 6 6-6m-12 12h12"/></g>
-<text x="509" y="337" font-size="20" font-weight="700" fill="#e6f3df">Обновление OTA</text>
+<text x="509" y="337" font-size="18" font-weight="700" fill="#e6f3df">Обновление OTA</text>
 <g transform="translate(794 38) scale(1.05)">
 <rect x="-7" y="9" width="230" height="325" rx="30" fill="#10261c" opacity=".6"/>
 <rect width="224" height="324" rx="27" fill="#162d23" stroke="#89a995" stroke-width="1.5"/>
@@ -49,8 +49,8 @@
 <path d="M423 437v-12m0 0q-17 1-16-16 16 0 16 16m0 0q1-15 16-15-1 16-16 15"/>
 <rect x="765" y="411" width="17" height="28" rx="3"/><path d="M771 415h5m-4 19h3"/>
 </g>
-<g font-size="25" font-weight="700" fill="#f2f8ee"><text x="99" y="432">2 канала света</text><text x="449" y="432">40 растений</text><text x="793" y="432">Панель в телефоне</text></g>
-<g font-size="19" fill="#cadccb"><text x="67" y="466">Умный досвет</text><text x="67" y="490">и расписание ламп</text><text x="414" y="466">Готовые нормы света</text><text x="414" y="490">и дневная световая доза</text><text x="761" y="466">Wi-Fi, OLED, датчики</text><text x="761" y="490">и локальное управление</text></g>
+<g font-size="25" font-weight="700" fill="#f2f8ee"><text x="99" y="432">2 канала света</text><text x="449" y="432">40 растений</text><text x="793" y="432">Веб-панель</text></g>
+<g font-size="19" fill="#cadccb"><text x="67" y="466">Умный досвет</text><text x="67" y="490">и расписание ламп</text><text x="414" y="466">Готовые нормы света</text><text x="414" y="490">и дневная световая доза</text><text x="761" y="466">Управление с телефона</text><text x="761" y="490">Wi-Fi, OLED и датчики</text></g>
 </g>
-<g fill="#c6d9c6" font-size="20"><text x="50" y="545" font-weight="700">USB-установка в браузере</text><circle cx="365" cy="538" r="2.5"/><text x="382" y="545">Без Arduino IDE</text><text x="1071" y="545" text-anchor="end" font-size="17" fill="#adc4ae">v16.3 beta · NodeMCU</text></g>
+<g fill="#c6d9c6" font-size="20"><text x="50" y="545" font-weight="700">USB-установка в браузере</text><circle cx="385" cy="538" r="2.5"/><text x="402" y="545">Без Arduino IDE</text><text x="1071" y="545" text-anchor="end" font-size="17" fill="#adc4ae">v16.3 beta · NodeMCU</text></g>
 </g></svg>
