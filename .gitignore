@@ -1,0 +1,13 @@
+# Local Wi-Fi configuration
+wifi_config.h
+# Local build outputs
+build/
+*.bin
+*.elf
+*.map
+*.hex
+# Editor settings
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
