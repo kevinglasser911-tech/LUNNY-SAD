@@ -16,9 +16,11 @@ void setupRoutes(){
   server.on("/api/setup/networks",HTTP_GET,[]{
     if(!setupKeyOK())return;
     int n=WiFi.scanComplete();if(scanRequested||n==-1){setupJson("{\"busy\":true}");return;}
+    int offset=server.arg("offset").toInt();if(offset<0||offset>n)offset=0;
+    int next=offset+12;if(next>n)next=n;
     String j=F("{\"busy\":false,\"networks\":[");bool first=true;
-    for(int i=0;i<n&&i<32;i++){if(!first)j+=",";first=false;j+=F("{\"ssid\":\"");j+=escJson(WiFi.SSID(i).c_str());j+=F("\",\"rssi\":");j+=WiFi.RSSI(i);j+=F(",\"open\":");j+=WiFi.encryptionType(i)==ENC_TYPE_NONE?"true":"false";j+=F(",\"ch\":");j+=WiFi.channel(i);j+="}";}
-    j+="]}";WiFi.scanDelete();setupJson(j);
+    for(int i=offset;i<next;i++){if(!first)j+=",";first=false;j+=F("{\"ssid\":\"");j+=escJson(WiFi.SSID(i).c_str());j+=F("\",\"rssi\":");j+=WiFi.RSSI(i);j+=F(",\"open\":");j+=WiFi.encryptionType(i)==ENC_TYPE_NONE?"true":"false";j+=F(",\"ch\":");j+=WiFi.channel(i);j+="}";}
+    j+=F("],\"next\":");j+=next<n?next:-1;j+="}";if(next>=n){WiFi.scanDelete();scanStarted=0;}setupJson(j);
   });
   server.on("/api/setup/connect",HTTP_POST,[]{
     if(!setupKeyOK())return;
@@ -35,10 +37,13 @@ void setupRoutes(){
     if(!setupKeyOK())return;
     if(otaBusy||networkTesting||networkRequested||offlineRequested){errorApi(409,"Дождитесь завершения операции");return;}
     int yy=0,mo=0,dd=0,hh=0,mm=0;String s=server.arg("clock");
-    if(!rtcOK){errorApi(409,"DS3231 не найден. Автоматика не запущена.");return;}
+    String tz=server.arg("tz");
+    if(tz!="CET-1CEST,M3.5.0/2,M10.5.0/3"&&tz!="MSK-3"&&tz!="UTC0"&&tz!="EET-2EEST,M3.5.0/3,M10.5.0/4"){errorApi(400,"Выберите часовой пояс");return;}
+    if(server.arg("skip")=="1"&&!rtcOK){finishWithoutClock=true;pendingSetupTimezone=tz;finishRequested=true;setupJson("{\"ok\":true}");return;}
+    if(!rtcOK){errorApi(409,"DS3231 не найден. Можно продолжить только в режиме мониторинга.");return;}
     if(sscanf(s.c_str(),"%d-%d-%dT%d:%d",&yy,&mo,&dd,&hh,&mm)!=5||yy<2024||yy>2099||mo<1||mo>12||dd<1||dd>31||hh<0||hh>23||mm<0||mm>59){errorApi(400,"Проверьте дату и время");return;}
     DateTime d(yy,mo,dd,hh,mm,0);if(!d.isValid()){errorApi(400,"Некорректная дата");return;}
-    pendingClockValue=d;pendingClockSet=true;finishRequested=true;setupJson("{\"ok\":true}");
+    pendingSetupTimezone=tz;finishWithoutClock=false;pendingClockValue=d;pendingClockSet=true;finishRequested=true;setupJson("{\"ok\":true}");
   });
   server.on("/api/setup/ota",HTTP_POST,[]{
     if(!setupKeyOK())return;
