@@ -496,8 +496,8 @@ void checkInternet(){
   bool tcpOk = false;
   if(dnsOk){
     WiFiClient probe;
-    probe.setTimeout(1500);
-    tcpOk = probe.connect(resolved,443,500);
+    probe.setTimeout(500);
+    tcpOk = probe.connect(resolved,443);
     probe.stop();
   }
   internetAvailable = dnsOk && tcpOk;
