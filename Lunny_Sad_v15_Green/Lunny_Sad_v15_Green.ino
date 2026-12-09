@@ -210,6 +210,9 @@ uint32_t manualTimerAt[2]={0,0},manualTimerMs[2]={0,0};
 uint32_t sensorRetryAt=0;uint8_t sensorRetryIndex=0,seenSensors=0,oledFailures=0;
 uint32_t oledFrameHash=0;bool oledFrameValid=false;
 uint32_t lastRelayChange[2]={0,0};
+struct EventRecord {uint32_t up,epoch;uint8_t code;};
+EventRecord events[24];uint8_t eventHead=0,eventCount=0,lastEventMask=0;bool eventMaskReady=false;
+
 float doseRemainder[MAX_PLANTS]={0};
 
 // Web requests only read this cache. RTC/I2C access is kept in loop() context.
@@ -838,6 +841,7 @@ void statusCacheRebuild(){
   statusAppend(",\"oledSize\":%u,\"oledAddress\":%u,\"oledShowIP\":%u,\"oledFlip\":%u,\"oledSkipMissing\":%u",(unsigned)oledSizeChoice(),(unsigned)oledAddressChoice(),(unsigned)oledShowIP(),(unsigned)oledFlipped(),(unsigned)oledSkipMissing());
   statusAppend(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s",(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
   statusAppend(",\"ambientPercent\":%u,\"lampLux1\":%u,\"lampLux2\":%u,\"plantLux1\":%.1f,\"plantLux2\":%.1f",(unsigned)lightEstimate.ambientPercent,(unsigned)lightEstimate.lampLux[0],(unsigned)lightEstimate.lampLux[1],estimatedPlantLux(1),estimatedPlantLux(2));
+  statusAppend(",\"resetReason\":");statusAppendJsonString(ESP.getResetReason().c_str());
   statusAppend(",\"loopMax\":%lu,\"uptime\":%lu,\"wifiReconnects\":%lu,\"eepromCommits\":%lu,\"heapBlock\":%u,\"heapFrag\":%u,\"rssi\":%d,\"seenSensors\":%u,\"panelMask\":%u",(unsigned long)loopMaxMs,(unsigned long)uptimeSeconds,(unsigned long)wifiReconnects,(unsigned long)eepromCommits,(unsigned)ESP.getMaxFreeBlockSize(),(unsigned)ESP.getHeapFragmentation(),stationReady()?WiFi.RSSI():0,(unsigned)seenSensors,(unsigned)panelCfg.hiddenMask);
   statusAppend(",\"freeHeap\":%u,\"minFreeHeap\":%lu,\"sensorAge\":%lu,\"sensorErrors\":%lu,\"count\":%u",(unsigned)ESP.getFreeHeap(),(unsigned long)minFreeHeap,(unsigned long)(lastSensorGoodAt?(millis()-lastSensorGoodAt)/1000UL:999999UL),(unsigned long)sensorReadErrors,(unsigned)cfg.plantCount);
   statusAppend("}");
@@ -945,8 +949,27 @@ void sendHtmlPage(uint8_t page){
   server.send_P(200,"text/html; charset=utf-8",page==0?WEB:page==1?SETUP_WEB:UPDATE_WEB);
 }
 #include "setup_routes.h"
+#include "backup_settings.h"
+void recordEvent(uint8_t code){
+  events[eventHead]={uptimeSeconds,clockValid?cachedRtcNow.unixtime():0,code};
+  eventHead=(eventHead+1)%24;if(eventCount<24)eventCount++;
+}
+void eventTick(){
+  uint8_t mask=(sensorOK&&luxValid?1:0)|(ahtOK&&ahtDataValid?2:0)|(bmpOK&&bmpDataValid?4:0)|(rtcOK?8:0)|(oledOK?16:0)|(stationReady()?32:0)|(clockValid?64:0)|(allLightsPaused?128:0);
+  if(!eventMaskReady){eventMaskReady=true;lastEventMask=mask;recordEvent(16);return;}
+  uint8_t changed=mask^lastEventMask;lastEventMask=mask;
+  for(uint8_t i=0;i<8;i++)if(changed&(1<<i))recordEvent(i*2+((mask&(1<<i))?1:0));
+}
+void eventsApi(){
+  if(!authorizeWeb())return;
+  String j; if(!j.reserve(1300)){errorApi(503,"Недостаточно памяти");return;}j="[";
+  for(uint8_t i=0;i<eventCount;i++){const EventRecord& e=events[(eventHead+23-i)%24];char row[64];snprintf(row,sizeof(row),"%s[%u,%lu,%lu]",i?",":"",(unsigned)e.code,(unsigned long)e.up,(unsigned long)e.epoch);j+=row;}
+  j+="]";server.send(200,"application/json; charset=utf-8",j);
+}
 void setupApi(){
  setupRoutes();
+ server.on("/api/events",HTTP_GET,eventsApi);
+ server.on("/api/backup",HTTP_GET,backupExport);server.on("/api/backup",HTTP_POST,backupImport);
  server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Cache-Control","no-store");sendHtmlPage(1);return;}if(!authorizeWeb())return;sendHtmlPage(0);});
  server.on("/api/status",HTTP_GET,[]{if(!authorizeWeb())return;statusApi();});
  server.on("/api/lights",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String action=server.arg("state");if(action=="OFF"){
@@ -1200,7 +1223,7 @@ void loop(){
   // Update the selected OLED page while awake; sleep and rotation are handled above.
   // A 2-second refresh is sufficient for minute-resolution time/IP/countdown.
   if(now-oledAt>=2000UL){oledAt=now;updateOLED();}
-  networkTick();checkNtp();
+  networkTick();checkNtp();eventTick();
   if(statusCacheDirty){statusCacheDirty=false;statusCacheRebuild();}
   yield();
 }
