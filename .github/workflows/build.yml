@@ -32,6 +32,8 @@ jobs:
         run: |
           arduino-cli lib update-index
           arduino-cli lib install "BH1750" "RTClib" "Adafruit GFX Library" "Adafruit SSD1306" "Adafruit AHTX0" "Adafruit BMP280 Library" "Adafruit Unified Sensor"
+      - name: Generate compressed web pages
+        run: python3 tools/gzip_web.py Lunny_Sad_v15_Green
       - name: Compile NodeMCU firmware
         run: |
           test ! -f Lunny_Sad_v15_Green/wifi_config.h

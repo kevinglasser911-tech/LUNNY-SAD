@@ -25,6 +25,10 @@
 
 // The web page is in a separate header: Arduino's .ino preprocessor must not parse JavaScript.
 #include "web_page.h"
+#if __has_include("web_gzip.h")
+#include "web_gzip.h"
+#define LUNNY_GZIP_AVAILABLE 1
+#endif
 
 struct Plant;
 struct ChannelConfig;
@@ -218,7 +222,7 @@ uint32_t softClockEpoch=0,softClockAt=0;
 bool clockModePending=false;
 
 // Fixed-size JSON cache avoids repeated large String allocations on each HTTP poll.
-static char statusJsonCache[8192];
+static char statusJsonCache[4096];
 static size_t statusJsonLength=0;
 unsigned long statusCacheAt=0;
 bool statusCacheDirty=false;
@@ -318,7 +322,7 @@ void updateDose(){
   if(cfg.doseDate==0||dk>cfg.doseDate){
     cfg.doseDate=dk;
     for(uint8_t i=0;i<cfg.plantCount;i++){cfg.plants[i].doseLuxHours=0;doseRemainder[i]=0.0f;}
-    persist();doseAt=millis();return;
+    configSavePending=true;doseAt=millis();return;
   }
   unsigned long ms=millis();
   if(!doseAt){doseAt=ms;return;}
@@ -675,10 +679,11 @@ void drawOledSplash(){
 // Seconds until the next schedule boundary for an active channel.
 // Manual overrides use their own expiry timestamp.
 uint32_t oledSecondsUntilOff(const DateTime& now){
-  if(!clockValid)return 0;
   uint32_t best=0;
   for(uint8_t ch=0;ch<2;ch++){
     if(!relayState[ch])continue;
+    if(manualTimerMs[ch]){uint32_t elapsed=millis()-manualTimerAt[ch];uint32_t left=elapsed<manualTimerMs[ch]?(manualTimerMs[ch]-elapsed+999UL)/1000UL:0;if(left&&(!best||left<best))best=left;continue;}
+    if(!clockValid)continue;
     uint32_t boundary=0;
     if(relayManual[ch]){
       boundary=relayManualUntil[ch];
@@ -695,8 +700,8 @@ uint32_t oledSecondsUntilOff(const DateTime& now){
 void oledCountdownLine(uint8_t y){
   if(!oledCfg.showCountdown)return;
   if(!relayState[0]&&!relayState[1]){oledRu(0,y,1,"ЛАМПЫ ВЫКЛ");return;}
-  if(!clockValid){oledRu(0,y,1,"НЕТ ВРЕМЕНИ");return;}
   uint32_t left=oledSecondsUntilOff(cachedRtcNow);char b[32];
+  if(!clockValid&&!left){oledRu(0,y,1,"НЕТ ВРЕМЕНИ");return;}
   if(left){snprintf(b,sizeof(b),"ТАЙМЕР %02lu:%02lu",(unsigned long)min(99UL,left/3600UL),(unsigned long)((left%3600UL)/60UL));oledRu(0,y,1,b);}
   else oledRu(0,y,1,"ЛАМПЫ ВКЛ");
 }
@@ -834,27 +839,39 @@ void statusCacheRebuild(){
   statusAppend(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s",(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
   statusAppend(",\"ambientPercent\":%u,\"lampLux1\":%u,\"lampLux2\":%u,\"plantLux1\":%.1f,\"plantLux2\":%.1f",(unsigned)lightEstimate.ambientPercent,(unsigned)lightEstimate.lampLux[0],(unsigned)lightEstimate.lampLux[1],estimatedPlantLux(1),estimatedPlantLux(2));
   statusAppend(",\"loopMax\":%lu,\"uptime\":%lu,\"wifiReconnects\":%lu,\"eepromCommits\":%lu,\"heapBlock\":%u,\"heapFrag\":%u,\"rssi\":%d,\"seenSensors\":%u,\"panelMask\":%u",(unsigned long)loopMaxMs,(unsigned long)uptimeSeconds,(unsigned long)wifiReconnects,(unsigned long)eepromCommits,(unsigned)ESP.getMaxFreeBlockSize(),(unsigned)ESP.getHeapFragmentation(),stationReady()?WiFi.RSSI():0,(unsigned)seenSensors,(unsigned)panelCfg.hiddenMask);
-  statusAppend(",\"freeHeap\":%u,\"minFreeHeap\":%lu,\"sensorAge\":%lu,\"sensorErrors\":%lu,\"count\":%u,\"plants\":[",(unsigned)ESP.getFreeHeap(),(unsigned long)minFreeHeap,(unsigned long)(lastSensorGoodAt?(millis()-lastSensorGoodAt)/1000UL:999999UL),(unsigned long)sensorReadErrors,(unsigned)cfg.plantCount);
-  for(uint8_t i=0;i<cfg.plantCount;i++){
-    Plant &p=cfg.plants[i];
-    uint32_t rawPct=p.goalLuxHours?(uint32_t)((uint64_t)p.doseLuxHours*100/p.goalLuxHours):0;
-    uint8_t pct=(rawPct>100)?100:(uint8_t)rawPct;
-    if(i)statusAppend(",");
-    statusAppend("{\"id\":%u,\"active\":%s,\"channel\":%u,\"goal\":%lu,\"dose\":%lu,\"factor\":%.2f,\"percent\":%u,\"name\":",(unsigned)p.id,p.active?"true":"false",(unsigned)p.channel,(unsigned long)p.goalLuxHours,(unsigned long)p.doseLuxHours,(double)p.factor,(unsigned)pct);
-    statusAppendJsonString(p.name);
-    statusAppend("}");
-  }
-  statusAppend("]}");
-  if(statusJsonLength>=sizeof(statusJsonCache)-1){statusJsonLength=0;strcpy(statusJsonCache,"{}");statusJsonLength=2;}
+  statusAppend(",\"freeHeap\":%u,\"minFreeHeap\":%lu,\"sensorAge\":%lu,\"sensorErrors\":%lu,\"count\":%u",(unsigned)ESP.getFreeHeap(),(unsigned long)minFreeHeap,(unsigned long)(lastSensorGoodAt?(millis()-lastSensorGoodAt)/1000UL:999999UL),(unsigned long)sensorReadErrors,(unsigned)cfg.plantCount);
+  statusAppend("}");
+  if(statusJsonLength>=sizeof(statusJsonCache)-1)statusJsonLength=0;
   statusCacheAt=millis();
+}
+size_t formatPlantJson(uint8_t i,char* out,size_t cap){
+  Plant &p=cfg.plants[i];
+  uint32_t rawPct=p.goalLuxHours?(uint32_t)((uint64_t)p.doseLuxHours*100/p.goalLuxHours):0;
+  int n=snprintf(out,cap,"%s{\"id\":%u,\"active\":%s,\"channel\":%u,\"goal\":%lu,\"dose\":%lu,\"factor\":%.2f,\"percent\":%u,\"name\":\"",i?",":"",(unsigned)p.id,p.active?"true":"false",(unsigned)p.channel,(unsigned long)p.goalLuxHours,(unsigned long)p.doseLuxHours,(double)p.factor,(unsigned)(rawPct>100?100:rawPct));
+  if(n<0||(size_t)n>=cap-4)return 0;size_t pos=n;
+  for(size_t j=0;j<sizeof(p.name)&&p.name[j];j++){
+    uint8_t c=p.name[j];if(pos+8>=cap)return 0;
+    if(c=='"'||c=='\\'){out[pos++]='\\';out[pos++]=c;}
+    else if(c<32){snprintf(out+pos,cap-pos,"\\u%04x",(unsigned)c);pos+=6;}
+    else out[pos++]=c;
+  }
+  out[pos++]='"';out[pos++]='}';out[pos]=0;return pos;
 }
 void statusApi(){
   if(!statusJsonLength){server.send(503,"application/json; charset=utf-8","{\"error\":\"status not ready\"}");return;}
-  server.setContentLength(statusJsonLength);
-  server.send(200,"application/json; charset=utf-8","");
-  // statusJsonCache is in RAM, so write it through the active client (not sendContent_P).
-  server.client().write((const uint8_t*)statusJsonCache,statusJsonLength);
+  if(server.arg("summary")=="1"){server.setContentLength(statusJsonLength);server.send(200,"application/json; charset=utf-8","");server.client().write((const uint8_t*)statusJsonCache,statusJsonLength);return;}
+  // Keep the existing /api/status contract; stream each plant from a small bounded scratch buffer.
+  char row[576];const char prefix[]=",\"plants\":[";
+  size_t len=statusJsonLength-1+sizeof(prefix)-1+2;
+  for(uint8_t i=0;i<cfg.plantCount;i++){size_t n=formatPlantJson(i,row,sizeof(row));if(!n){server.send(503,"application/json","{\"error\":\"plant data overflow\"}");return;}len+=n;}
+  server.setContentLength(len);server.send(200,"application/json; charset=utf-8","");
+  auto client=server.client();
+  if(client.write((const uint8_t*)statusJsonCache,statusJsonLength-1)!=statusJsonLength-1)return;
+  if(client.write((const uint8_t*)prefix,sizeof(prefix)-1)!=sizeof(prefix)-1)return;
+  for(uint8_t i=0;i<cfg.plantCount;i++){size_t n=formatPlantJson(i,row,sizeof(row));if(client.write((const uint8_t*)row,n)!=n)return;}
+  client.write((const uint8_t*)"]}",2);
 }
+
 void errorApi(int code,const String&m){server.send(code,"text/plain; charset=utf-8",m);}
 bool parseTime(const String&s,uint8_t&h,uint8_t&m){
   if(s.length()!=5||s.charAt(2)!=':')return false;
@@ -912,10 +929,25 @@ bool authorizeWeb(){
   }
   return true;
 }
+void sendHtmlPage(uint8_t page){
+  server.sendHeader("Cache-Control","no-store");
+#ifdef LUNNY_GZIP_AVAILABLE
+  server.sendHeader("Vary","Accept-Encoding");
+  String accept=server.header("Accept-Encoding");
+  if(accept.indexOf("gzip")>=0&&accept.indexOf("gzip;q=0")<0){
+    server.sendHeader("Content-Encoding","gzip");
+    if(page==0)server.send_P(200,PSTR("text/html; charset=utf-8"),(PGM_P)GZIP_MAIN,sizeof(GZIP_MAIN));
+    else if(page==1)server.send_P(200,PSTR("text/html; charset=utf-8"),(PGM_P)GZIP_SETUP,sizeof(GZIP_SETUP));
+    else server.send_P(200,PSTR("text/html; charset=utf-8"),(PGM_P)GZIP_UPDATE,sizeof(GZIP_UPDATE));
+    return;
+  }
+#endif
+  server.send_P(200,"text/html; charset=utf-8",page==0?WEB:page==1?SETUP_WEB:UPDATE_WEB);
+}
 #include "setup_routes.h"
 void setupApi(){
  setupRoutes();
- server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",SETUP_WEB);return;}if(!authorizeWeb())return;server.send_P(200,"text/html; charset=utf-8",WEB);});
+ server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Cache-Control","no-store");sendHtmlPage(1);return;}if(!authorizeWeb())return;sendHtmlPage(0);});
  server.on("/api/status",HTTP_GET,[]{if(!authorizeWeb())return;statusApi();});
  server.on("/api/lights",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String action=server.arg("state");if(action=="OFF"){
    allLightsPaused=true;lightPause.pauseDate=(clockValid)?dateKey(cachedRtcNow):0xFFFFFFFFUL;
@@ -1145,6 +1177,7 @@ void loop(){
   if(oledRedrawPending){oledRedrawPending=false;oledAt=now;updateOLED();}
   if(now-sensorAt>=SENSOR_INTERVAL_MS){
     sensorAt=now;
+    if(sensorOK&&!probeI2C(0x23)){sensorOK=false;luxValid=false;sensorReadErrors++;}
     if(sensorOK){
       float v=lightMeter.readLightLevel();
       if(isfinite(v)&&v>=0&&v<100000){luxNow=v;luxValid=true;lastSensorGoodAt=now;}
@@ -1152,9 +1185,9 @@ void loop(){
     }else {luxValid=false;}
     if((ahtOK||bmpOK) && (!climateAt || now-climateAt>=2000UL)){
       climateAt=now;bool ahtReadOK=false,bmpReadOK=false;
-      if(ahtOK){ahtDataValid=false;sensors_event_t humidityEvent,tempEvent;aht20.getEvent(&humidityEvent,&tempEvent);
+      if(ahtOK&&!probeI2C(0x38)){ahtOK=false;ahtDataValid=false;}if(ahtOK){ahtDataValid=false;sensors_event_t humidityEvent,tempEvent;aht20.getEvent(&humidityEvent,&tempEvent);
         if(isfinite(tempEvent.temperature)&&tempEvent.temperature>-40&&tempEvent.temperature<85&&isfinite(humidityEvent.relative_humidity)&&humidityEvent.relative_humidity>=0&&humidityEvent.relative_humidity<=100){airTempC=tempEvent.temperature;airHumidity=humidityEvent.relative_humidity;ahtReadOK=true;ahtDataValid=true;}}
-      if(bmpOK){bmpDataValid=false;float t=bmp280.readTemperature();float pressure=bmp280.readPressure()/100.0f;
+      if(bmpOK&&!probeI2C(0x76)&&!probeI2C(0x77)){bmpOK=false;bmpDataValid=false;}if(bmpOK){bmpDataValid=false;float t=bmp280.readTemperature();float pressure=bmp280.readPressure()/100.0f;
         if(isfinite(t)&&t>-40&&t<85&&isfinite(pressure)&&pressure>=300&&pressure<=1100){pressureHpa=pressure;bmpReadOK=true;bmpDataValid=true;}}
       climateValid=(ahtOK?ahtReadOK:true)&&(bmpOK?bmpReadOK:true);
     }
