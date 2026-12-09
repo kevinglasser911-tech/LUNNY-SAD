@@ -1,0 +1,35 @@
+name: Clean superseded firmware archives
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cleanup-old-builds.yml']
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify published v17.3 and delete only inventoried obsolete artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          keep=48188475765
+          conclusion="$(gh api "repos/$GH_REPO/actions/runs/$keep" --jq .conclusion)"
+          test "$conclusion" = success
+          gh api "repos/$GH_REPO/actions/runs/$keep/artifacts" --jq '.artifacts[] | select(.name=="LUNNY-SAD-web-installer") | .id' | grep -qx 16230381396
+          for id in 16229802083 16229013544 16228890051 16227276898 16227266136 16227050606 16226953861 16226724232 16226657946 16226109063 16225856377 16225637528 16225599499 16225138130 16225010158 16224824008 16224686040 16224566407 16224315551 16224246967 16224244804 16224135712 16224045813 16223737197 16223144436 16221850726 16221113984; do
+            if ! obj="$(gh api "repos/$GH_REPO/actions/artifacts/$id" 2>/dev/null)"; then
+              echo "Artifact $id absent or unavailable; not deleting"; continue
+            fi
+            name="$(jq -r .name <<<"$obj")"
+            run="$(jq -r .workflow_run.id <<<"$obj")"
+            case "$name" in LUNNY-SAD-ESP8266|LUNNY-SAD-web-installer|github-pages) ;; *) echo "Unexpected artifact $id"; exit 1 ;; esac
+            test "$run" != "$keep"
+            gh api --method DELETE "repos/$GH_REPO/actions/artifacts/$id"
+            echo "Deleted obsolete artifact $id ($name)"
+          done

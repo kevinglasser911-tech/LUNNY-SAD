@@ -36,9 +36,3 @@ jobs:
         run: |
           test ! -f Lunny_Sad_v15_Green/wifi_config.h
           arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 --output-dir build Lunny_Sad_v15_Green
-      - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LUNNY-SAD-ESP8266
-          path: build/Lunny_Sad_v15_Green.ino.bin
-          if-no-files-found: error
