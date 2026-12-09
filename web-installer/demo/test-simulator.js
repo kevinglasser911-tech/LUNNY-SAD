@@ -1,7 +1,7 @@
 'use strict';
 require('./simulator.js');
 const assert=require('node:assert/strict');
-let now=1000000;const demo=globalThis.LunnyDemo.create({now:()=>now});
+let now=1000000;const demo=globalThis.LunnyDemo.create({now:()=>now,legacy:true});
 const status=()=>JSON.parse(demo.request('/api/status'));
 assert.equal(status().plants.length,3);assert.equal(status().r1,true);
 assert.equal(JSON.parse(demo.request('/api/status?summary=1')).plants,undefined);
@@ -31,7 +31,7 @@ assert.throws(()=>demo.request('/api/unknown'));
 assert.ok(Array.isArray(JSON.parse(demo.request('/api/history'))));
 console.log('Virtual controller: relay, timer, sensor failure/recovery, pause, plants, schedule, OLED, preferences, backup, network, clock and unknown-route tests passed.');
 
-const cal=globalThis.LunnyDemo.create({now:()=>now});
+const cal=globalThis.LunnyDemo.create({now:()=>now,legacy:true});
 cal.setEnvironment('rawLux',120);cal.setEnvironment('physicalSpill1',16000);cal.setEnvironment('physicalSpill2',800);
 assert.equal(JSON.parse(cal.request('/api/light-test',{action:'start',mask:3})).stage,1);
 for(let i=0;i<7;i++){now+=4000;cal.request('/api/light-test')}
@@ -41,3 +41,21 @@ let light=JSON.parse(cal.request('/api/status'));assert.equal(light.spill1,16000
 cal.request('/api/light-test',{action:'start',mask:3});cal.setEnvironment('rawLux',900);assert.equal(JSON.parse(cal.request('/api/light-test')).stage,9);
 cal.request('/api/light-test',{action:'start',mask:1});now+=13000;assert.equal(JSON.parse(cal.request('/api/light-test')).stage,9);
 console.log('Light calibration: two-lamp compensation, high spill, unstable background and heartbeat timeout passed.');
+
+let eveningNow=2000000;const ev=globalThis.LunnyDemo.create({now:()=>eveningNow});
+const es=()=>JSON.parse(ev.request('/api/status'));
+assert.equal(es().autoMode1,2);assert.equal(es().r1,false);
+ev.setEnvironment('timeMinute',900);ev.setEnvironment('rawLux',100);assert.equal(es().eveningLatched,false);
+eveningNow+=14*60000;assert.equal(es().eveningLatched,false);
+ev.setEnvironment('roomLux',2000);assert.equal(es().eveningLatched,false);
+ev.setEnvironment('roomLux',0);eveningNow+=15*60000;assert.equal(es().eveningLatched,true);assert.equal(es().r1,true);
+ev.setEnvironment('roomLux',30000);ev.setEnvironment('physicalSpill1',20000);assert.equal(es().r1,true);
+ev.setEnvironment('sensor',false);assert.equal(es().r1,true);
+const before=es().plants[0].dose;eveningNow+=60000;assert.ok(es().plants[0].dose>before);
+ev.setEnvironment('timeMinute',22*60);assert.equal(es().r1,false);
+const forced=globalThis.LunnyDemo.create({now:()=>eveningNow});const fs=()=>JSON.parse(forced.request('/api/status'));
+forced.setEnvironment('roomLux',30000);forced.setEnvironment('timeMinute',1080);assert.equal(fs().eveningLatched,true);assert.equal(fs().r1,true);
+forced.request('/api/lights',{state:'OFF'});assert.equal(fs().r1,false);forced.request('/api/lights',{state:'RESUME'});assert.equal(fs().r1,true);
+for(const plant of fs().plants.filter(p=>p.channel===1)){forced.request('/api/plant/edit',{...plant,goal:1000,active:1})}assert.equal(fs().r1,false);
+forced.request('/api/clock',{local:'2026-06-16T08:00:00'});assert.equal(fs().eveningLatched,false);assert.equal(fs().r1,false);
+console.log('Evening mode: daylight, sustained dusk, room light, spill, missing sensor, dose accumulation, cutoff, pause, goal and next day passed.');

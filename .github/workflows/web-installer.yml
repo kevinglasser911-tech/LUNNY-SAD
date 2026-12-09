@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FIRMWARE_REF: 'd5bd0945c6f3b2685544880eed475f1094d5c102'
+  FIRMWARE_REF: '23a41bddaa28dd3dfedeb582557de0f02229b76c'
 
 jobs:
   build:
@@ -73,7 +73,7 @@ jobs:
           import json, pathlib
           root = pathlib.Path('site')
           manifest = json.loads((root/'manifest.json').read_text())
-          assert manifest['version'] == '18.1 beta'
+          assert manifest['version'] == '18.2 beta'
           assert len(manifest['builds']) == 1
           build = manifest['builds'][0]
           assert build['chipFamily'] == 'ESP8266'
