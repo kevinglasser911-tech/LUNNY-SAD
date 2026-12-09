@@ -406,7 +406,7 @@ void setManualOverride(uint8_t ch,bool on){
 }
 void automation(){
   accountRelays();
-  if(lightTestActive())return;
+  if(lightTestActive()){if(allLightsPaused||otaBusy)allOff();return;}
   for(uint8_t ch=0;ch<2;ch++)if(manualTimerMs[ch]&&(uint32_t)(millis()-manualTimerAt[ch])>=manualTimerMs[ch]){clearManualOverride(ch);setRelay(ch,false);}
   if(!setupFinished||otaBusy){allOff();return;}
   // Master OFF has priority over every channel mode.
@@ -634,7 +634,7 @@ void loadSetupRecord(){
 void saveSetupRecord(){SetupRecord r={SETUP_MAGIC,(uint8_t)setupFinished,{0,0,0}};EEPROM.put(setupOffset(),r);commitSettings();}
 size_t userPrefsOffset(){return setupOffset()+sizeof(SetupRecord);}
 size_t spillOffset(){return userPrefsOffset()+sizeof(UserPrefs);}
-bool validSpill(const SpillSettings& v){return v.magic==SPILL_MAGIC&&v.calibrated<=1&&v.lux[0]<=99999UL&&v.lux[1]<=99999UL&&v.crc==crc32bytes((const uint8_t*)&v,offsetof(SpillSettings,crc));}
+bool validSpill(const SpillSettings& v){return v.magic==SPILL_MAGIC&&v.calibrated<=3&&v.lux[0]<=99999UL&&v.lux[1]<=99999UL&&v.crc==crc32bytes((const uint8_t*)&v,offsetof(SpillSettings,crc));}
 void loadSpill(){SpillSettings v;EEPROM.get(spillOffset(),v);if(validSpill(v))spillCfg=v;}
 bool validUserPrefs(const UserPrefs& p){return p.magic==USER_PREFS_MAGIC&&p.crc==crc32bytes((const uint8_t*)&p,offsetof(UserPrefs,crc))&&p.luxPercent>=25&&p.luxPercent<=200&&p.temp10>=-100&&p.temp10<=100&&p.humidity10>=-200&&p.humidity10<=200&&p.pressure10>=-500&&p.pressure10<=500&&memchr(p.lampNames[0],0,48)&&memchr(p.lampNames[1],0,48);}
 void loadUserPrefs(){UserPrefs p;EEPROM.get(userPrefsOffset(),p);if(validUserPrefs(p))userPrefs=p;else{userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));prefsSavePending=true;}}
@@ -1042,11 +1042,13 @@ void lightTestApi(){
       String v=server.arg("mask");if(v!="1"&&v!="2"&&v!="3"){errorApi(400,"Выберите лампы");return;}
       accountRelays();uint8_t mask=v.toInt();
       for(uint8_t i=0;i<2;i++)if((mask&(1U<<i))&&smartCfg.maxMinutes[i]&&smartCfg.dailySeconds[i]+25UL>smartCfg.maxMinutes[i]*60UL){errorApi(409,"Недостаточно времени до суточного лимита");return;}
-      lightTestMask=mask;lightTestStage=1;lightTestError=0;lightTestAt=lightTestBeat=millis();lightTestPhaseAt=0;windowLightValid=false;statusCacheDirty=true;
+      memset(lightTestValues,0,sizeof(lightTestValues));lightTestSpill[0]=lightTestSpill[1]=0;lightTestMask=mask;lightTestStage=1;lightTestError=0;lightTestAt=lightTestBeat=millis();lightTestPhaseAt=0;windowLightValid=false;statusCacheDirty=true;
     }else if(cmd=="apply"){
-      if(lightTestStage!=8){errorApi(409,"Нет завершённого измерения");return;}
+      if(lightTestStage!=8||otaBusy||pendingReboot){errorApi(409,"Нет завершённого измерения или контроллер занят");return;}
+      String av=server.arg("ambientPercent"),l1=server.arg("lampLux1"),l2=server.arg("lampLux2");long ambient=av.toInt(),lamp1=l1.toInt(),lamp2=l2.toInt();if(av!=String(ambient)||l1!=String(lamp1)||l2!=String(lamp2)||ambient<0||ambient>100||lamp1<0||lamp1>30000||lamp2<0||lamp2>30000){errorApi(400,"Проверьте параметры света у растений");return;}
+      lightEstimate.ambientPercent=ambient;lightEstimate.lampLux[0]=lamp1;lightEstimate.lampLux[1]=lamp2;saveLightEstimateSettings();
       for(uint8_t i=0;i<2;i++)if(lightTestMask&(1U<<i))spillCfg.lux[i]=lightTestSpill[i];
-      spillCfg.calibrated=1;spillSavePending=true;lightTestStage=0;windowLightValid=false;luxDemand[0]=luxDemand[1]=false;statusCacheDirty=true;
+      spillCfg.calibrated|=lightTestMask;spillSavePending=true;lightTestStage=0;windowLightValid=false;luxDemand[0]=luxDemand[1]=false;statusCacheDirty=true;
     }else{errorApi(400,"Неизвестная команда");return;}
   }else if(lightTestActive())lightTestBeat=millis();
   char json[240];snprintf(json,sizeof(json),"{\"stage\":%u,\"error\":%u,\"mask\":%u,\"sample\":%.0f,\"base\":%.0f,\"spill1\":%lu,\"spill2\":%lu}",(unsigned)lightTestStage,(unsigned)lightTestError,(unsigned)lightTestMask,rawLight,lightTestValues[0],(unsigned long)lightTestSpill[0],(unsigned long)lightTestSpill[1]);
@@ -1162,7 +1164,7 @@ void setupApi(){
   const char* keys[]={"ambientPercent","lampLux1","lampLux2","spill1","spill2"};long v[5];
   for(uint8_t i=0;i<5;i++){String x=server.arg(keys[i]);v[i]=x.toInt();long max=i==0?100:i<3?30000:99999;if(x!=String(v[i])||v[i]<0||v[i]>max){errorApi(400,"Проверьте значения модели света");return;}}
   lightEstimate.ambientPercent=v[0];lightEstimate.lampLux[0]=v[1];lightEstimate.lampLux[1]=v[2];
-  if(spillCfg.lux[0]!=(uint32_t)v[3]||spillCfg.lux[1]!=(uint32_t)v[4]){spillCfg.lux[0]=v[3];spillCfg.lux[1]=v[4];spillCfg.calibrated=0;spillSavePending=true;}
+  for(uint8_t i=0;i<2;i++)if(spillCfg.lux[i]!=(uint32_t)v[3+i]){spillCfg.lux[i]=v[3+i];spillCfg.calibrated&=~(1U<<i);spillSavePending=true;}
   windowLightValid=false;luxDemand[0]=luxDemand[1]=false;saveLightEstimateSettings();statusCacheDirty=true;server.send(200,"text/plain; charset=utf-8","Модель света сохранена");
  });
  server.on("/api/oled/wake",HTTP_POST,[]{statusCacheDirty=true;
@@ -1348,7 +1350,7 @@ void loop(){
     if(sensorOK){
       float v=lightMeter.readLightLevel();
       if(isfinite(v)&&v>=0&&v<100000){rawLight=v;luxNow=constrain(v*userPrefs.luxPercent/100.0f,0.0f,99999.0f);luxValid=true;lastSensorGoodAt=now;
-        if((uint32_t)(now-lightSwitchAt)>=500UL){lightSampleSeq++;if(!lightTestActive()){float corrected=rawLight-(relayState[0]?spillCfg.lux[0]:0)-(relayState[1]?spillCfg.lux[1]:0);windowLight=constrain(corrected*userPrefs.luxPercent/100.0f,0.0f,99999.0f);windowLightValid=true;}}}
+        if((uint32_t)(now-lightSwitchAt)>=500UL){lightSampleSeq++;if(!lightTestActive()){float corrected=rawLight-(relayState[0]?spillCfg.lux[0]:0)-(relayState[1]?spillCfg.lux[1]:0);windowLight=constrain(corrected*userPrefs.luxPercent/100.0f,0.0f,99999.0f);windowLightValid=rawLight<54000.0f;}}}
       else {luxValid=false;sensorReadErrors++;}
     }else {luxValid=false;}
     if((ahtOK||bmpOK) && (!climateAt || now-climateAt>=2000UL)){
