@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FIRMWARE_REF: '23a41bddaa28dd3dfedeb582557de0f02229b76c'
+  FIRMWARE_REF: 'bdd14fc04e964a6449eaed0dc84c453596c94d77'
 
 jobs:
   build:
@@ -67,13 +67,14 @@ jobs:
           mkdir -p site/firmware
           cp web-installer/index.html web-installer/icon.svg web-installer/manifest.json site/
           node web-installer/demo/test-simulator.js
+          node web-installer/demo/test-timeline.js firmware-source/Lunny_Sad_v15_Green/web_page.h
           python3 web-installer/demo/build_demo.py firmware-source/Lunny_Sad_v15_Green/web_page.h site/demo
           cp "$RUNNER_TEMP/lunny-build/Lunny_Sad_v15_Green.ino.bin" site/firmware/lunny-sad-esp8266.bin
           python3 - <<'PY'
           import json, pathlib
           root = pathlib.Path('site')
           manifest = json.loads((root/'manifest.json').read_text())
-          assert manifest['version'] == '18.2 beta'
+          assert manifest['version'] == '18.3 beta'
           assert len(manifest['builds']) == 1
           build = manifest['builds'][0]
           assert build['chipFamily'] == 'ESP8266'

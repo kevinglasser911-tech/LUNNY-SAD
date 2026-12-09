@@ -1,6 +1,6 @@
 {
   "name": "LUNNY-SAD",
-  "version": "18.2 beta",
+  "version": "18.3 beta",
   "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 0,
   "builds": [

@@ -16,7 +16,7 @@ replace('<title>Лунный сад — умное освещение</title>', 
 # Demo has separate browser presentation settings; it cannot change the hardware.
 for key in ('lunny-theme-v2','lunny-metrics-v1','lunny-economy'):
     html = html.replace(key, 'demo-'+key)
-replace('<p>Управление оранжереей</p>', '<p>Интерактивная демоверсия · v18.2</p>')
+replace('<p>Управление оранжереей</p>', '<p>Интерактивная демоверсия · v18.3</p>')
 replace('</style>', '''
 .demo-intro{grid-column:1/-1;margin:0 0 16px;padding:13px 15px;border:1px solid var(--accent-border);background:var(--green2);border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .demo-intro strong{font-size:13px;color:var(--green)}.demo-intro p{font-size:12px;margin:3px 0 0;color:var(--ink)}.demo-intro a{font-size:12px;color:var(--green);white-space:nowrap;font-weight:650}
@@ -47,7 +47,7 @@ replace('<div class="clock-reminder" id="clockReminder"', '''
 </details><div class="clock-reminder" id="clockReminder"''')
 replace('<a class="btn" href="/setup">Изменить сеть</a>', '''<button class="btn" type="button" onclick="demoNetwork()">Изменить режим</button>''')
 replace('<p class="desc">Домашняя сеть или автономная работа</p>', '''<p class="desc">Виртуальная сеть. Реальные сети и пароли не используются.</p><div class="field"><label for="demoWifi">Режим подключения</label><select id="demoWifi"><option value="HOME+NET">Домашняя сеть с интернетом</option><option value="HOME">Домашняя сеть без интернета</option><option value="AP">Автономная точка доступа</option></select></div>''')
-replace('<a class="btn" href="/update">Проверить обновления</a>', '''<button class="btn outline" type="button" onclick="notify('Демо: установлена актуальная v18.2 beta')">Проверить обновления</button><a class="btn" href="../">Открыть веб-прошивальщик</a>''')
+replace('<a class="btn" href="/update">Проверить обновления</a>', '''<button class="btn outline" type="button" onclick="notify('Демо: установлена актуальная v18.3 beta')">Проверить обновления</button><a class="btn" href="../">Открыть веб-прошивальщик</a>''')
 replace('<p class="hint">Во время записи не отключайте питание контроллера.</p>', '<p class="hint">В демо запись прошивки отключена. Для реальной установки откройте веб-прошивальщик.</p>')
 replace('accept=".lsb,text/plain"', 'accept=".json,application/json"')
 replace('Пароли Wi-Fi и суточные накопления не включаются.', 'Демо-файл JSON предназначен только для этой страницы и несовместим с резервными копиями физической платы.')
@@ -75,7 +75,7 @@ a=html.index('async function factoryReset(){')
 b=html.index('function pollInterval()',a)
 html=html[:a]+'''async function factoryReset(){resetDemo()}
 '''+html[b:]
-replace("buildDays();loadEconomy();applyMetricChoices();", "buildDays();loadEconomy();applyMetricChoices();syncDemoControls();")
+replace("buildDays();initTimelines();loadEconomy();applyMetricChoices();", "buildDays();initTimelines();loadEconomy();applyMetricChoices();syncDemoControls();")
 replace("<script>\nconst $=id", '<script src="simulator.js"></script>\n<script>\nconst $=id')
 # Ensure no external command or network endpoint remains in the generated page.
 assert not re.search(r'\bfetch\s*\(',html), "Real fetch remains"
