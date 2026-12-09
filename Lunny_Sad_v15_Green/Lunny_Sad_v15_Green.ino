@@ -33,6 +33,7 @@
 struct Plant;
 struct ChannelConfig;
 struct Config;
+struct UserPrefs;
 
 #define RELAY1_PIN 14       // Реле 1: D5 / GPIO14
 #define RELAY2_PIN 12       // Реле 2: D6 / GPIO12
@@ -194,6 +195,13 @@ bool finishWithoutClock=false;
 String pendingSetupTimezone;
 const uint32_t SETUP_MAGIC=0x53555031UL;
 struct SetupRecord {uint32_t magic;uint8_t finished;uint8_t reserved[3];};
+struct UserPrefs {
+  uint32_t magic;uint16_t luxPercent;int16_t temp10,humidity10,pressure10;
+  char lampNames[2][48];uint32_t crc;
+};
+const uint32_t USER_PREFS_MAGIC=0x4C535031UL;
+UserPrefs userPrefs={USER_PREFS_MAGIC,100,0,0,0,{"",""},0};
+bool prefsSavePending=false,factoryResetPending=false;
 
 int8_t lastWifiDisconnect=-1;
 int32_t wifiRssi=0;
@@ -608,8 +616,12 @@ void loadSetupRecord(){
   if(freshConfig||r.magic!=SETUP_MAGIC||r.finished>1){r={SETUP_MAGIC,(uint8_t)setupFinished,{0,0,0}};EEPROM.put(setupOffset(),r);commitSettings();}
 }
 void saveSetupRecord(){SetupRecord r={SETUP_MAGIC,(uint8_t)setupFinished,{0,0,0}};EEPROM.put(setupOffset(),r);commitSettings();}
+size_t userPrefsOffset(){return setupOffset()+sizeof(SetupRecord);}
+bool validUserPrefs(const UserPrefs& p){return p.magic==USER_PREFS_MAGIC&&p.crc==crc32bytes((const uint8_t*)&p,offsetof(UserPrefs,crc))&&p.luxPercent>=25&&p.luxPercent<=200&&p.temp10>=-100&&p.temp10<=100&&p.humidity10>=-200&&p.humidity10<=200&&p.pressure10>=-500&&p.pressure10<=500&&memchr(p.lampNames[0],0,48)&&memchr(p.lampNames[1],0,48);}
+void loadUserPrefs(){UserPrefs p;EEPROM.get(userPrefsOffset(),p);if(validUserPrefs(p))userPrefs=p;else{userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));prefsSavePending=true;}}
 
-static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)<=EEPROM_BYTES,"EEPROM settings overflow");
+
+static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)<=EEPROM_BYTES,"EEPROM settings overflow");
 void loadOledAdvancedSettings(){
   EEPROM.get(oledAdvancedOffset(),oledAdv);
   if(oledAdv.magic!=OLED_ADV_MAGIC||oledAdv.pageMode>3||oledAdv.rotateSeconds<4||oledAdv.rotateSeconds>30||oledAdv.sleepMinutes>120||oledAdv.nightEnabled>1||oledAdv.nightBrightness<1||oledAdv.nightStart>23||oledAdv.nightEnd>23){
@@ -843,6 +855,8 @@ void statusCacheRebuild(){
   statusAppend(",\"oledSize\":%u,\"oledAddress\":%u,\"oledShowIP\":%u,\"oledFlip\":%u,\"oledSkipMissing\":%u",(unsigned)oledSizeChoice(),(unsigned)oledAddressChoice(),(unsigned)oledShowIP(),(unsigned)oledFlipped(),(unsigned)oledSkipMissing());
   statusAppend(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s",(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
   statusAppend(",\"ambientPercent\":%u,\"lampLux1\":%u,\"lampLux2\":%u,\"plantLux1\":%.1f,\"plantLux2\":%.1f",(unsigned)lightEstimate.ambientPercent,(unsigned)lightEstimate.lampLux[0],(unsigned)lightEstimate.lampLux[1],estimatedPlantLux(1),estimatedPlantLux(2));
+  statusAppend(",\"lampName1\":");statusAppendJsonString(userPrefs.lampNames[0]);statusAppend(",\"lampName2\":");statusAppendJsonString(userPrefs.lampNames[1]);
+  statusAppend(",\"calLux\":%u,\"calTemp\":%.1f,\"calHumidity\":%.1f,\"calPressure\":%.1f",(unsigned)userPrefs.luxPercent,userPrefs.temp10/10.0,userPrefs.humidity10/10.0,userPrefs.pressure10/10.0);
   statusAppend(",\"resetReason\":");statusAppendJsonString(ESP.getResetReason().c_str());
   statusAppend(",\"loopMax\":%lu,\"uptime\":%lu,\"wifiReconnects\":%lu,\"eepromCommits\":%lu,\"heapBlock\":%u,\"heapFrag\":%u,\"rssi\":%d,\"seenSensors\":%u,\"panelMask\":%u",(unsigned long)loopMaxMs,(unsigned long)uptimeSeconds,(unsigned long)wifiReconnects,(unsigned long)eepromCommits,(unsigned)ESP.getMaxFreeBlockSize(),(unsigned)ESP.getHeapFragmentation(),stationReady()?WiFi.RSSI():0,(unsigned)seenSensors,(unsigned)panelCfg.hiddenMask);
   statusAppend(",\"freeHeap\":%u,\"minFreeHeap\":%lu,\"sensorAge\":%lu,\"sensorErrors\":%lu,\"count\":%u",(unsigned)ESP.getFreeHeap(),(unsigned long)minFreeHeap,(unsigned long)(lastSensorGoodAt?(millis()-lastSensorGoodAt)/1000UL:999999UL),(unsigned long)sensorReadErrors,(unsigned)cfg.plantCount);
@@ -895,6 +909,7 @@ void flushPendingWebSettings(){
   if(lightPauseSavePending){lightPause.magic=LIGHT_PAUSE_MAGIC;EEPROM.put(lightPauseOffset(),lightPause);lightPauseSavePending=false;dirty=true;}
   if(clockSavePending){clockCfg.magic=CLOCK_SETTINGS_MAGIC;EEPROM.put(clockSettingsOffset(),clockCfg);clockSavePending=false;dirty=true;}
   if(lightEstimateSavePending){lightEstimate.magic=LIGHT_ESTIMATE_MAGIC;EEPROM.put(lightEstimateOffset(),lightEstimate);lightEstimateSavePending=false;dirty=true;}
+  if(prefsSavePending){userPrefs.magic=USER_PREFS_MAGIC;userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));EEPROM.put(userPrefsOffset(),userPrefs);prefsSavePending=false;dirty=true;}
   if(oledSettingsDirty){oledCfg.magic=OLED_SETTINGS_MAGIC;EEPROM.put(sizeof(Config),oledCfg);oledSettingsDirty=false;dirty=true;}
   if(oledAdvancedDirty){oledAdv.magic=OLED_ADV_MAGIC;EEPROM.put(oledAdvancedOffset(),oledAdv);oledAdvancedDirty=false;dirty=true;}
   if(dirty)commitSettings();
@@ -991,6 +1006,26 @@ void historyApi(){
 void setupApi(){
  setupRoutes();
  server.on("/api/history",HTTP_GET,historyApi);
+ server.on("/api/preferences",HTTP_POST,[]{
+   if(!authorizeWeb())return;
+   const char* keys[]={"name1","name2","lux","temp","humidity","pressure"};
+   for(uint8_t i=0;i<6;i++)if(!server.hasArg(keys[i])){errorApi(400,"Заполните все поля");return;}
+   String n1=server.arg("name1"),n2=server.arg("name2");n1.trim();n2.trim();
+   if(n1.length()>=48||n2.length()>=48){errorApi(400,"Слишком длинное название (до 47 байт)");return;}
+   float values[4];for(uint8_t i=0;i<4;i++){String v=server.arg(keys[i+2]);char* end;values[i]=strtof(v.c_str(),&end);if(end==v.c_str()||*end||!isfinite(values[i])){errorApi(400,"Некорректная калибровка");return;}}
+   if(values[0]<25||values[0]>200||floorf(values[0])!=values[0]||fabsf(values[1])>10||fabsf(values[2])>20||fabsf(values[3])>50){errorApi(400,"Проверьте пределы поправок");return;}
+   memset(userPrefs.lampNames,0,sizeof(userPrefs.lampNames));n1.toCharArray(userPrefs.lampNames[0],48);n2.toCharArray(userPrefs.lampNames[1],48);
+   userPrefs.luxPercent=(uint16_t)values[0];userPrefs.temp10=lroundf(values[1]*10);userPrefs.humidity10=lroundf(values[2]*10);userPrefs.pressure10=lroundf(values[3]*10);
+   prefsSavePending=true;luxValid=false;ahtDataValid=false;bmpDataValid=false;luxDemand[0]=luxDemand[1]=false;automationPending=true;statusCacheDirty=true;
+   server.send(200,"text/plain; charset=utf-8","Параметры приняты. Измерения обновятся.");
+ });
+ server.on("/api/factory-reset",HTTP_POST,[]{
+   if(!authorizeWeb())return;
+   if(server.arg("confirm")!="RESET"||otaBusy||networkTesting||networkRequested||pendingReboot){errorApi(400,"Сброс не подтверждён или контроллер занят");return;}
+   allOff();clearManualOverride(0);clearManualOverride(1);factoryResetPending=true;
+   server.send(200,"text/plain; charset=utf-8","Сброс запланирован. После перезапуска подключитесь к LUNNY-SAD.");
+ });
+
  server.on("/api/events",HTTP_GET,eventsApi);
  server.on("/api/backup",HTTP_GET,backupExport);server.on("/api/backup",HTTP_POST,backupImport);
  server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Cache-Control","no-store");sendHtmlPage(1);return;}if(!authorizeWeb())return;sendHtmlPage(0);});
@@ -1147,7 +1182,7 @@ void setup(){
   loadClockSettings();
   loadLightEstimateSettings();
   loadOledAdvancedSettings();oledPage=0;oledPageAt=millis();
-  loadSetupRecord();configureTime();connectWiFi();
+  loadSetupRecord();loadUserPrefs();configureTime();connectWiFi();
   setupApi();
   refreshRtcCache();
   minFreeHeap=ESP.getFreeHeap();
@@ -1176,6 +1211,7 @@ void loop(){
   handlingHttp=true;
   server.handleClient();
   handlingHttp=false;
+  if(factoryResetPending){allOff();for(size_t i=0;i<EEPROM_BYTES;i++)EEPROM.write(i,0xFF);if(commitSettings()){ESP.restart();return;}factoryResetPending=false;allLightsPaused=true;lightPause.pauseDate=0xFFFFFFFFUL;saveLightPause();}
   flushPendingWebSettings();
   unsigned long now=millis();
   uint32_t heapNow=ESP.getFreeHeap();if(heapNow<minFreeHeap)minFreeHeap=heapNow;
@@ -1221,15 +1257,15 @@ void loop(){
     if(sensorOK&&!probeI2C(0x23)){sensorOK=false;luxValid=false;sensorReadErrors++;}
     if(sensorOK){
       float v=lightMeter.readLightLevel();
-      if(isfinite(v)&&v>=0&&v<100000){luxNow=v;luxValid=true;lastSensorGoodAt=now;}
+      if(isfinite(v)&&v>=0&&v<100000){luxNow=constrain(v*userPrefs.luxPercent/100.0f,0.0f,99999.0f);luxValid=true;lastSensorGoodAt=now;}
       else {luxValid=false;sensorReadErrors++;}
     }else {luxValid=false;}
     if((ahtOK||bmpOK) && (!climateAt || now-climateAt>=2000UL)){
       climateAt=now;bool ahtReadOK=false,bmpReadOK=false;
       if(ahtOK&&!probeI2C(0x38)){ahtOK=false;ahtDataValid=false;}if(ahtOK){ahtDataValid=false;sensors_event_t humidityEvent,tempEvent;aht20.getEvent(&humidityEvent,&tempEvent);
-        if(isfinite(tempEvent.temperature)&&tempEvent.temperature>-40&&tempEvent.temperature<85&&isfinite(humidityEvent.relative_humidity)&&humidityEvent.relative_humidity>=0&&humidityEvent.relative_humidity<=100){airTempC=tempEvent.temperature;airHumidity=humidityEvent.relative_humidity;ahtReadOK=true;ahtDataValid=true;}}
+        if(isfinite(tempEvent.temperature)&&tempEvent.temperature>-40&&tempEvent.temperature<85&&isfinite(humidityEvent.relative_humidity)&&humidityEvent.relative_humidity>=0&&humidityEvent.relative_humidity<=100){airTempC=constrain(tempEvent.temperature+userPrefs.temp10/10.0f,-40.0f,85.0f);airHumidity=constrain(humidityEvent.relative_humidity+userPrefs.humidity10/10.0f,0.0f,100.0f);ahtReadOK=true;ahtDataValid=true;}}
       if(bmpOK&&!probeI2C(0x76)&&!probeI2C(0x77)){bmpOK=false;bmpDataValid=false;}if(bmpOK){bmpDataValid=false;float t=bmp280.readTemperature();float pressure=bmp280.readPressure()/100.0f;
-        if(isfinite(t)&&t>-40&&t<85&&isfinite(pressure)&&pressure>=300&&pressure<=1100){pressureHpa=pressure;bmpReadOK=true;bmpDataValid=true;}}
+        if(isfinite(t)&&t>-40&&t<85&&isfinite(pressure)&&pressure>=300&&pressure<=1100){pressureHpa=constrain(pressure+userPrefs.pressure10/10.0f,300.0f,1100.0f);bmpReadOK=true;bmpDataValid=true;}}
       climateValid=(ahtOK?ahtReadOK:true)&&(bmpOK?bmpReadOK:true);
     }
   }
