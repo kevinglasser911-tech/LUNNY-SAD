@@ -35,6 +35,7 @@ struct ChannelConfig;
 struct Config;
 struct UserPrefs;
 struct SpillSettings;
+struct EveningSettings;
 
 #define RELAY1_PIN 14       // Реле 1: D5 / GPIO14
 #define RELAY2_PIN 12       // Реле 2: D6 / GPIO12
@@ -207,6 +208,12 @@ struct SpillSettings {uint32_t magic;uint32_t lux[2];uint8_t calibrated;uint8_t 
 const uint32_t SPILL_MAGIC=0x4C535032UL;
 SpillSettings spillCfg={SPILL_MAGIC,{0,0},0,{0,0,0},0};
 bool spillSavePending=false;
+struct EveningSettings {uint32_t magic,date;uint16_t earliest,latest,threshold;uint8_t confirmMinutes,latched;uint32_t crc;};
+const uint32_t EVENING_MAGIC=0x4C534533UL;
+EveningSettings evening={EVENING_MAGIC,0,900,1080,300,15,0,0};
+bool eveningSavePending=false,duskTiming=false;
+uint32_t duskAt=0;
+
 float rawLight=0,windowLight=0;
 bool windowLightValid=false;
 uint32_t lightSwitchAt=0,lightSampleSeq=0;
@@ -278,7 +285,7 @@ void defaults(){
   const char* names[]={"Монстера","Фикус","Спатифиллум","Сансевиерия","Орхидея"};
   const uint32_t goals[]={90000,105000,60000,45000,90000};
   for(uint8_t i=0;i<5;i++){Plant &p=cfg.plants[i];p.id=cfg.nextPlantId++;p.active=1;p.channel=(i<3)?1:2;strncpy(p.name,names[i],sizeof(p.name)-1);p.goalLuxHours=goals[i];p.factor=1.0f;}
-  for(uint8_t c=0;c<2;c++){cfg.channels[c].mode=0;cfg.channels[c].startHour=7;cfg.channels[c].endHour=22;}
+  for(uint8_t c=0;c<2;c++){cfg.channels[c].mode=2;cfg.channels[c].startHour=7;cfg.channels[c].endHour=22;}
 }
 void loadConfig(){
   EEPROM.begin(EEPROM_BYTES);EEPROM.get(0,cfg);
@@ -293,7 +300,7 @@ void loadConfig(){
   }
   if(cfg.timezone[0]==0)strncpy(cfg.timezone,"CET-1CEST,M3.5.0/2,M10.5.0/3",sizeof(cfg.timezone)-1);
   if(strcmp(cfg.timezone,"EET-2EEST,M3.5.0/3,M10.5.0/4")==0){strncpy(cfg.timezone,"CET-1CEST,M3.5.0/2,M10.5.0/3",sizeof(cfg.timezone)-1);persist();}
-  bool badChannelMode=false;for(uint8_t ch=0;ch<2;ch++)if(cfg.channels[ch].mode>1){cfg.channels[ch].mode=0;badChannelMode=true;}if(badChannelMode)persist();
+  bool badChannelMode=false;for(uint8_t ch=0;ch<2;ch++)if(cfg.channels[ch].mode>2){cfg.channels[ch].mode=2;badChannelMode=true;}if(badChannelMode)persist();
 
 }
 String escJson(const char* s){String o;while(*s){char c=*s++;if(c=='"'||c=='\\'){o+='\\';o+=c;}else if((uint8_t)c>=32)o+=c;}return o;}
@@ -338,15 +345,52 @@ String timeText(){
 float estimatedAmbientLux(){
   return (sensorOK&&luxValid&&windowLightValid)?windowLight*(float)lightEstimate.ambientPercent/100.0f:0.0f;
 }
+// Once evening begins, ambient measurements are never used by evening-mode channels
+// until the next trusted local date. The time limit is independent of the sensor.
+bool eveningModeUsed(){return cfg.channels[0].mode==2||cfg.channels[1].mode==2;}
+bool eveningLatched(){return clockValid&&evening.date==dateKey(cachedRtcNow)&&evening.latched;}
+void eveningTick(){
+  if(!clockValid||!setupFinished||!eveningModeUsed()||lightTestActive()){duskTiming=false;return;}
+  uint32_t day=dateKey(cachedRtcNow);
+  if(day<evening.date){duskTiming=false;return;}
+  if(day>evening.date){evening.date=day;evening.latched=0;duskTiming=false;eveningSavePending=true;}
+  if(evening.latched)return;
+  uint16_t minute=cachedRtcNow.hour()*60U+cachedRtcNow.minute();
+  if(minute<evening.earliest){duskTiming=false;return;}
+  bool start=minute>=evening.latest;
+  // Before the hard cutoff, only unlit-window measurements can trigger dusk.
+  // A room light may delay detection; it cannot delay beyond the cutoff.
+  if(!start){
+    bool dark=sensorOK&&luxValid&&windowLightValid&&!relayState[0]&&!relayState[1]&&(millis()-lastSensorGoodAt<=3000UL)&&windowLight<=evening.threshold;
+    if(!dark){duskTiming=false;return;}
+    if(!duskTiming){duskTiming=true;duskAt=millis();}
+    start=(uint32_t)(millis()-duskAt)>=(uint32_t)evening.confirmMinutes*60000UL;
+  }
+  if(start){evening.latched=1;duskTiming=false;eveningSavePending=true;configSavePending=true;smartSavePending=true;statusCacheDirty=true;}
+}
+bool eveningNeeds(uint8_t ch){
+  for(uint8_t i=0;i<cfg.plantCount;i++){const Plant& p=cfg.plants[i];if(p.active&&p.channel==ch+1&&p.doseLuxHours<p.goalLuxHours)return true;}
+  return false;
+}
+float eveningPlantAmbient(uint8_t ch){
+  if(!clockValid||evening.date!=dateKey(cachedRtcNow)||evening.latched||relayState[0]||relayState[1]||!windowLightValid)return 0;
+  // Count daylight only within the configured daytime observation window.
+  if(!weeklyScheduleActive(cfg.channels[ch],cachedRtcNow,ch))return 0;
+  uint16_t minute=cachedRtcNow.hour()*60U+cachedRtcNow.minute();
+  if(minute>=evening.latest)return 0;
+  return estimatedAmbientLux();
+}
 float estimatedPlantLux(uint8_t channel){
   if(channel<1||channel>2)return 0.0f;
-  float ambient=estimatedAmbientLux();
+  float ambient=cfg.channels[channel-1].mode==2?eveningPlantAmbient(channel-1):estimatedAmbientLux();
   float lamp=relayState[channel-1]?(float)lightEstimate.lampLux[channel-1]:0.0f;
   return ambient+lamp;
 }
 void updateDose(){
   if(!clockValid||lightTestActive()){doseAt=millis();return;}
+  eveningTick();
   DateTime now=cachedRtcNow;uint32_t dk=dateKey(now);
+  if(dk<cfg.doseDate){doseAt=millis();return;}
   if(cfg.doseDate==0||dk>cfg.doseDate){
     cfg.doseDate=dk;
     for(uint8_t i=0;i<cfg.plantCount;i++){cfg.plants[i].doseLuxHours=0;doseRemainder[i]=0.0f;}
@@ -427,6 +471,7 @@ void automation(){
     relayAccountingAt=millis();
     return;
   }
+  eveningTick();
   DateTime n=cachedRtcNow;uint32_t nowEpoch=n.unixtime();uint32_t today=dateKey(n);
   if(smartCfg.doseDate==0){smartCfg.doseDate=today;smartSavePending=true;}
   else if(today>smartCfg.doseDate){smartCfg.doseDate=today;smartCfg.dailySeconds[0]=smartCfg.dailySeconds[1]=0;relayAccountingRemainderMs[0]=relayAccountingRemainderMs[1]=0;luxDemand[0]=luxDemand[1]=false;smartSavePending=true;}
@@ -446,6 +491,12 @@ void automation(){
       // Schedule-only mode still obeys the daily safety cap and mandatory dark period.
       setRelay(ch,!limitReached);
       continue;
+    }
+    if(cc.mode==2){
+      // A same-day schedule is mandatory for this mode, even after clock correction.
+      uint16_t start=cc.startHour*60U+cc.startMinute,end=cc.endHour*60U+cc.endMinute;
+      bool run=start<end&&eveningLatched()&&today>=cfg.doseDate&&!limitReached&&lightEstimate.lampLux[ch]>0&&eveningNeeds(ch);
+      setRelay(ch,run);continue;
     }
     if(!sensorOK||!luxValid||!windowLightValid){luxDemand[ch]=false;setRelay(ch,false);continue;}
     bool need=false;for(uint8_t i=0;i<cfg.plantCount;i++){Plant &p=cfg.plants[i];if(p.active&&p.channel==ch+1&&p.doseLuxHours<p.goalLuxHours){need=true;break;}}
@@ -636,11 +687,22 @@ size_t userPrefsOffset(){return setupOffset()+sizeof(SetupRecord);}
 size_t spillOffset(){return userPrefsOffset()+sizeof(UserPrefs);}
 bool validSpill(const SpillSettings& v){return v.magic==SPILL_MAGIC&&v.calibrated<=3&&v.lux[0]<=99999UL&&v.lux[1]<=99999UL&&v.crc==crc32bytes((const uint8_t*)&v,offsetof(SpillSettings,crc));}
 void loadSpill(){SpillSettings v;EEPROM.get(spillOffset(),v);if(validSpill(v))spillCfg=v;}
+size_t eveningOffset(){return spillOffset()+sizeof(SpillSettings);}
+bool validEvening(const EveningSettings& v){return v.magic==EVENING_MAGIC&&v.earliest<v.latest&&v.latest<1440&&v.threshold>=20&&v.threshold<=5000&&v.confirmMinutes>=1&&v.confirmMinutes<=60&&v.latched<=1&&v.crc==crc32bytes((const uint8_t*)&v,offsetof(EveningSettings,crc));}
+void loadEvening(){
+  EveningSettings v;EEPROM.get(eveningOffset(),v);
+  if(validEvening(v)){evening=v;return;}
+  eveningSavePending=true;
+  // Migrate daytime adaptive schedules that actually include the default evening cutoff.
+  // Preserve custom overnight/short daytime schedules and explicit schedule-only modes.
+  for(uint8_t ch=0;ch<2;ch++){ChannelConfig& c=cfg.channels[ch];uint16_t a=c.startHour*60U+c.startMinute,b=c.endHour*60U+c.endMinute;
+    if(c.mode==0&&a<=evening.latest&&b>evening.latest){c.mode=2;configSavePending=true;}}
+}
 bool validUserPrefs(const UserPrefs& p){return p.magic==USER_PREFS_MAGIC&&p.crc==crc32bytes((const uint8_t*)&p,offsetof(UserPrefs,crc))&&p.luxPercent>=25&&p.luxPercent<=200&&p.temp10>=-100&&p.temp10<=100&&p.humidity10>=-200&&p.humidity10<=200&&p.pressure10>=-500&&p.pressure10<=500&&memchr(p.lampNames[0],0,48)&&memchr(p.lampNames[1],0,48);}
 void loadUserPrefs(){UserPrefs p;EEPROM.get(userPrefsOffset(),p);if(validUserPrefs(p))userPrefs=p;else{userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));prefsSavePending=true;}}
 
 
-static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)+sizeof(SpillSettings)<=EEPROM_BYTES,"EEPROM settings overflow");
+static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)+sizeof(SpillSettings)+sizeof(EveningSettings)<=EEPROM_BYTES,"EEPROM settings overflow");
 void loadOledAdvancedSettings(){
   EEPROM.get(oledAdvancedOffset(),oledAdv);
   if(oledAdv.magic!=OLED_ADV_MAGIC||oledAdv.pageMode>3||oledAdv.rotateSeconds<4||oledAdv.rotateSeconds>30||oledAdv.sleepMinutes>120||oledAdv.nightEnabled>1||oledAdv.nightBrightness<1||oledAdv.nightStart>23||oledAdv.nightEnd>23){
@@ -797,6 +859,13 @@ const char* channelReason(uint8_t ch){
   if(cfg.channels[ch].mode==1){
     return relayState[ch]?"Работа по расписанию":"Ожидание расписания";
   }
+  if(cfg.channels[ch].mode==2){
+    if(relayCapReached(ch))return "Достигнут суточный лимит";
+    if(!eveningLatched())return "Дневной цикл: ожидание сумерек";
+    if(!eveningNeeds(ch))return "Норма растений набрана";
+    if(!lightEstimate.lampLux[ch])return "Укажите вклад фитолампы у листьев";
+    return relayState[ch]?"Вечерний досвет: датчик не влияет":"Вечерний досвет ожидает включения";
+  }
   if(!sensorOK||!luxValid||!windowLightValid)return "Ожидание достоверного света у окна";
   bool need=false;for(uint8_t i=0;i<cfg.plantCount;i++){Plant &p=cfg.plants[i];if(p.active&&p.channel==ch+1&&p.doseLuxHours<p.goalLuxHours){need=true;break;}}
   if(!need)return "Суточная норма растений набрана";
@@ -859,8 +928,8 @@ void statusCacheRebuild(){
   for(uint8_t ch=0;ch<2;ch++){
     statusAppend(",\"start%u\":",(unsigned)(ch+1));statusAppendJsonString(start[ch]);
     statusAppend(",\"end%u\":",(unsigned)(ch+1));statusAppendJsonString(finish[ch]);
-    statusAppend(",\"modeSmart%u\":%s,\"mode%u\":",(unsigned)(ch+1),cfg.channels[ch].mode==0?"true":"false",(unsigned)(ch+1));
-    const char* mode=relayManual[ch]?(relayManualState[ch]?"MANUAL ON":"MANUAL OFF"):(cfg.channels[ch].mode==0?"SMART":"SCHEDULE");
+    statusAppend(",\"autoMode%u\":%u,\"modeSmart%u\":%s,\"mode%u\":",(unsigned)(ch+1),(unsigned)cfg.channels[ch].mode,(unsigned)(ch+1),cfg.channels[ch].mode!=1?"true":"false",(unsigned)(ch+1));
+    const char* mode=relayManual[ch]?(relayManualState[ch]?"MANUAL ON":"MANUAL OFF"):(cfg.channels[ch].mode==2?"EVENING":cfg.channels[ch].mode==0?"SMART":"SCHEDULE");
     statusAppendJsonString(mode);
     statusAppend(",\"manual%u\":%s,\"manualOn%u\":%s,\"manualUntil%u\":%lu",(unsigned)(ch+1),relayManual[ch]?"true":"false",(unsigned)(ch+1),relayManualState[ch]?"true":"false",(unsigned)(ch+1),(unsigned long)relayManualUntil[ch]);
     statusAppend(",\"luxOn%u\":%u,\"luxOff%u\":%u,\"maxMin%u\":%u,\"usedMin%u\":%lu",(unsigned)(ch+1),(unsigned)smartCfg.luxOn[ch],(unsigned)(ch+1),(unsigned)smartCfg.luxOff[ch],(unsigned)(ch+1),(unsigned)smartCfg.maxMinutes[ch],(unsigned)(ch+1),(unsigned long)(smartCfg.dailySeconds[ch]/60UL));
@@ -872,6 +941,7 @@ void statusCacheRebuild(){
   statusAppend(",\"oledTimerSec\":%lu",(unsigned long)oledSecondsUntilOff(cachedRtcNow));
   statusAppend(",\"oledSize\":%u,\"oledAddress\":%u,\"oledShowIP\":%u,\"oledFlip\":%u,\"oledSkipMissing\":%u",(unsigned)oledSizeChoice(),(unsigned)oledAddressChoice(),(unsigned)oledShowIP(),(unsigned)oledFlipped(),(unsigned)oledSkipMissing());
   statusAppend(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s",(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
+  statusAppend(",\"eveningEarliest\":%u,\"eveningLatest\":%u,\"eveningThreshold\":%u,\"eveningConfirm\":%u,\"eveningLatched\":%s",(unsigned)evening.earliest,(unsigned)evening.latest,(unsigned)evening.threshold,(unsigned)evening.confirmMinutes,eveningLatched()?"true":"false");
   statusAppend(",\"windowLux\":%.1f,\"ambientLux\":%.1f,\"spill1\":%lu,\"spill2\":%lu,\"spillCalibrated\":%u,\"lightTest\":%u,\"windowValid\":%s",windowLight,estimatedAmbientLux(),(unsigned long)spillCfg.lux[0],(unsigned long)spillCfg.lux[1],(unsigned)spillCfg.calibrated,(unsigned)lightTestStage,windowLightValid&&luxValid?"true":"false");
   statusAppend(",\"ambientPercent\":%u,\"lampLux1\":%u,\"lampLux2\":%u,\"plantLux1\":%.1f,\"plantLux2\":%.1f",(unsigned)lightEstimate.ambientPercent,(unsigned)lightEstimate.lampLux[0],(unsigned)lightEstimate.lampLux[1],estimatedPlantLux(1),estimatedPlantLux(2));
   statusAppend(",\"lampName1\":");statusAppendJsonString(userPrefs.lampNames[0]);statusAppend(",\"lampName2\":");statusAppendJsonString(userPrefs.lampNames[1]);
@@ -928,6 +998,7 @@ void flushPendingWebSettings(){
   if(lightPauseSavePending){lightPause.magic=LIGHT_PAUSE_MAGIC;EEPROM.put(lightPauseOffset(),lightPause);lightPauseSavePending=false;dirty=true;}
   if(clockSavePending){clockCfg.magic=CLOCK_SETTINGS_MAGIC;EEPROM.put(clockSettingsOffset(),clockCfg);clockSavePending=false;dirty=true;}
   if(lightEstimateSavePending){lightEstimate.magic=LIGHT_ESTIMATE_MAGIC;EEPROM.put(lightEstimateOffset(),lightEstimate);lightEstimateSavePending=false;dirty=true;}
+  if(eveningSavePending){evening.crc=crc32bytes((const uint8_t*)&evening,offsetof(EveningSettings,crc));EEPROM.put(eveningOffset(),evening);eveningSavePending=false;dirty=true;}
   if(spillSavePending){spillCfg.crc=crc32bytes((const uint8_t*)&spillCfg,offsetof(SpillSettings,crc));EEPROM.put(spillOffset(),spillCfg);spillSavePending=false;dirty=true;}
   if(prefsSavePending){userPrefs.magic=USER_PREFS_MAGIC;userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));EEPROM.put(userPrefsOffset(),userPrefs);prefsSavePending=false;dirty=true;}
   if(oledSettingsDirty){oledCfg.magic=OLED_SETTINGS_MAGIC;EEPROM.put(sizeof(Config),oledCfg);oledSettingsDirty=false;dirty=true;}
@@ -1126,7 +1197,7 @@ void setupApi(){
   }errorApi(400,"Неизвестная команда управления лампами.");});
  server.on("/api/week",HTTP_GET,[]{if(!authorizeWeb())return;server.send(200,"application/json",String("{\"days1\":")+String(weekCfg.days[0])+",\"days2\":"+String(weekCfg.days[1])+"}");});
  server.on("/api/smart",HTTP_GET,[]{if(!authorizeWeb())return;String j="{\"on1\":"+String(smartCfg.luxOn[0])+",\"on2\":"+String(smartCfg.luxOn[1])+",\"off1\":"+String(smartCfg.luxOff[0])+",\"off2\":"+String(smartCfg.luxOff[1])+",\"max1\":"+String(smartCfg.maxMinutes[0])+",\"max2\":"+String(smartCfg.maxMinutes[1])+",\"used1\":"+String(smartCfg.dailySeconds[0]/60UL)+",\"used2\":"+String(smartCfg.dailySeconds[1]/60UL)+"}";server.send(200,"application/json",j);});
- server.on("/api/smart",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long on=server.arg("luxOn").toInt(),off=server.arg("luxOff").toInt(),cap=server.arg("maxMinutes").toInt();int mode=server.arg("mode").toInt();if(ch<1||ch>2||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode!=0&&mode!=1)){errorApi(400,"Проверьте пороги освещённости и суточный лимит");return;}uint8_t i=ch-1;smartCfg.luxOn[i]=(uint16_t)on;smartCfg.luxOff[i]=(uint16_t)off;smartCfg.maxMinutes[i]=(uint16_t)cap;cfg.channels[i].mode=(uint8_t)mode;luxDemand[i]=false;saveSmartSettings();persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Режим и параметры канала сохранены.");});
+ server.on("/api/smart",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long on=server.arg("luxOn").toInt(),off=server.arg("luxOff").toInt(),cap=server.arg("maxMinutes").toInt();int mode=server.arg("mode").toInt();if(ch<1||ch>2||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode<0||mode>2)){errorApi(400,"Проверьте пороги освещённости и суточный лимит");return;}uint8_t i=ch-1;smartCfg.luxOn[i]=(uint16_t)on;smartCfg.luxOff[i]=(uint16_t)off;smartCfg.maxMinutes[i]=(uint16_t)cap;cfg.channels[i].mode=(uint8_t)mode;luxDemand[i]=false;saveSmartSettings();persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Режим и параметры канала сохранены.");});
  server.on("/api/week",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127){errorApi(400,"Проверьте дни недели");return;}weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain; charset=utf-8","Дни работы сохранены.");});
   server.on("/api/panels",HTTP_GET,[]{if(!authorizeWeb())return;server.send(200,"application/json",String("{\"mask\":")+String(panelCfg.hiddenMask)+",\"valid\":"+(panelSettingsValid?"true":"false")+"}");});
  server.on("/api/panels",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;long m=server.arg("mask").toInt();if(m<0||m>4095){errorApi(400,"Неверные настройки панелей");return;}schedulePanelSettingsSave((uint16_t)m);server.send(200,"text/plain; charset=utf-8","Настройки панелей приняты.");});
@@ -1191,6 +1262,14 @@ void setupApi(){
  server.on("/api/plant/edit",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int id=server.arg("id").toInt();for(uint8_t i=0;i<cfg.plantCount;i++){Plant&p=cfg.plants[i];if(p.id!=id)continue;String n=server.arg("name");n.trim();long g=server.arg("goal").toInt();float f=server.arg("factor").toFloat();int ch=server.arg("channel").toInt();int a=server.arg("active").toInt();if(!n.length()||n.length()>=sizeof(p.name)||g<1000||g>2000000||!isfinite(f)||f<0.2f||f>5||ch<1||ch>2||(a!=0&&a!=1)){errorApi(400,"Проверьте параметры растения");return;}n.toCharArray(p.name,sizeof(p.name));p.goalLuxHours=g;p.factor=f;p.channel=ch;p.active=a;persist();server.send(200,"text/plain","OK");return;}errorApi(404,"Растение не найдено");});
  server.on("/api/plant/delete",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int id=server.arg("id").toInt();for(uint8_t i=0;i<cfg.plantCount;i++)if(cfg.plants[i].id==id){for(uint8_t k=i;k+1<cfg.plantCount;k++){cfg.plants[k]=cfg.plants[k+1];doseRemainder[k]=doseRemainder[k+1];}cfg.plantCount--;doseRemainder[cfg.plantCount]=0;persist();server.send(200,"text/plain","OK");return;}errorApi(404,"Растение не найдено");});
  // Single validated schedule command: all fields are applied together and committed once.
+ server.on("/api/evening",HTTP_POST,[]{if(!authorizeWeb())return;
+   const char* keys[]={"earliest","latest","threshold","confirm"};long v[4];
+   for(uint8_t i=0;i<4;i++){String x=server.arg(keys[i]);v[i]=x.toInt();if(x!=String(v[i])){errorApi(400,"Введите параметры сумерек");return;}}
+   if(v[0]<0||v[0]>=v[1]||v[1]>=1440||v[2]<20||v[2]>5000||v[3]<1||v[3]>60){errorApi(400,"Проверьте время, порог и выдержку");return;}
+   for(uint8_t ch=0;ch<2;ch++)if(cfg.channels[ch].mode==2){const ChannelConfig& c=cfg.channels[ch];if(c.startHour*60U+c.startMinute>v[1]||c.endHour*60U+c.endMinute<=v[1]){errorApi(400,"Крайнее время должно входить в расписание вечерних ламп");return;}}
+   evening.earliest=v[0];evening.latest=v[1];evening.threshold=v[2];evening.confirmMinutes=v[3];duskTiming=false;eveningSavePending=true;statusCacheDirty=true;automationPending=true;
+   server.send(200,"text/plain; charset=utf-8","Настройки сумерек сохранены. Уже начатый вечерний цикл не сбрасывается.");
+ });
  server.on("/api/schedule",HTTP_POST,[]{statusCacheDirty=true;
    if(!authorizeWeb())return;
    const char* required[]={"ch","start","end","days","luxOn","luxOff","maxMinutes","mode"};
@@ -1198,9 +1277,10 @@ void setupApi(){
    int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();
    long on=server.arg("luxOn").toInt(),off=server.arg("luxOff").toInt(),cap=server.arg("maxMinutes").toInt(),mode=server.arg("mode").toInt();
    uint8_t sh,sm,eh,em;
-   if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")||!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode!=0&&mode!=1)){
+   if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")||!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode<0||mode>2)){
      errorApi(400,"Проверьте время, дни, режим, пороги и лимит");return;
    }
+   if(mode==2&&((uint16_t)sh*60U+sm>evening.latest||(uint16_t)eh*60U+em<=evening.latest)){errorApi(400,"Для вечернего режима интервал должен включать крайнее время досвета");return;}
    uint8_t i=(uint8_t)(ch-1);
    cfg.channels[i].startHour=sh;cfg.channels[i].startMinute=sm;cfg.channels[i].endHour=eh;cfg.channels[i].endMinute=em;cfg.channels[i].mode=(uint8_t)mode;
    weekCfg.days[i]=(uint8_t)days;
@@ -1274,7 +1354,7 @@ void setup(){
   loadClockSettings();
   loadLightEstimateSettings();
   loadOledAdvancedSettings();oledPage=0;oledPageAt=millis();
-  loadSetupRecord();loadUserPrefs();loadSpill();configureTime();connectWiFi();
+  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();configureTime();connectWiFi();
   setupApi();
   refreshRtcCache();
   minFreeHeap=ESP.getFreeHeap();
@@ -1282,7 +1362,7 @@ void setup(){
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v18.1 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v18.2 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 bool probeI2C(uint8_t address){Wire.beginTransmission(address);return Wire.endTransmission()==0;}
 void recoverSensors(uint32_t now){
