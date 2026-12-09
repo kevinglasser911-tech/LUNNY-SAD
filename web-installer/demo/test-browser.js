@@ -1,0 +1,75 @@
+'use strict';
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(process.argv[2]||'site');
+const server=http.createServer((req,res)=>{
+ let f=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);
+ if(!f.startsWith(root+path.sep)&&f!==root){res.writeHead(403);return res.end()}
+ if(fs.existsSync(f)&&fs.statSync(f).isDirectory())f=path.join(f,'index.html');
+ if(!fs.existsSync(f)){res.writeHead(404);return res.end()}
+ const type={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.bin':'application/octet-stream'}[path.extname(f)]||'application/octet-stream';
+ res.writeHead(200,{'Content-Type':type,'Content-Length':fs.statSync(f).size});if(req.method==='HEAD')return res.end();fs.createReadStream(f).pipe(res);
+});
+async function main(){
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const url='http://127.0.0.1:'+server.address().port;
+ const browser=await chromium.launch({headless:true});
+ try{
+ for(const width of [320,390,768,1280]){
+  const context=await browser.newContext({viewport:{width,height:width>=1000?900:844},hasTouch:width<850});
+  const page=await context.newPage(),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  // No Internet or real device access required during the test.
+  await page.route('**/*',route=>route.request().url().startsWith(url)?route.continue():route.abort());
+  await page.addInitScript(()=>{try{Object.defineProperty(navigator,'serial',{value:undefined});}catch(e){}});
+  async function layout(name){
+   const v=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
+   assert.ok(v.scroll<=v.width+2,name+' '+width+'px horizontal overflow '+JSON.stringify(v));
+  }
+  await page.goto(url+'/demo/');
+  await page.waitForFunction(()=>typeof controllerConnected!=='undefined'&&controllerConnected);
+  for(const route of ['home','plants','schedule','events','settings','settings/display','settings/light','settings/time','settings/network','settings/update','settings/system','settings/theme']){
+   await page.evaluate(r=>location.hash='#'+r,route);
+   const id=route.split('/')[0];
+   await page.locator('#'+id+'.active').waitFor();
+   if(route.includes('/'))await page.locator('#setting-'+route.split('/')[1]).waitFor({state:'visible'});
+   await layout(route);
+  }
+  for(const theme of ['graphite','forest','ocean','violet','amber','orchid']){
+   await page.locator('[data-theme-choice="'+theme+'"]').click();
+   assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
+   await layout('theme '+theme);
+  }
+  await page.evaluate(()=>location.hash='#schedule');
+  await page.locator('#scheduleCard1').waitFor();
+  const start=page.locator('#start1'),old=await start.inputValue();
+  const handle=page.locator('[data-time-input="start1"]');
+  await handle.click();
+  assert.equal(await start.inputValue(),old,'tap must not move schedule');
+  await handle.press('ArrowRight');
+  assert.notEqual(await start.inputValue(),old,'keyboard must move schedule');
+  const draft=await start.inputValue();
+  await page.locator('#scheduleTab2').click();await page.locator('#scheduleCard2').waitFor();
+  await page.locator('#scheduleTab1').click();assert.equal(await start.inputValue(),draft,'draft preserved');
+  await page.locator('#scheduleSaveBtn').click();
+  await page.waitForFunction(v=>state.start1===v&&!actionPending,draft);
+  assert.equal(await page.locator('#scheduleSaveBtn').isDisabled(),true);
+  await page.locator('#limitH1').fill('5');await page.locator('#limitM1').fill('30');
+  assert.equal(await page.locator('#max1').inputValue(),'330');
+  await page.locator('#scheduleSaveBtn').click();
+  await page.waitForFunction(()=>state.maxMin1===330&&!actionPending);
+  await layout('schedule after save');
+  assert.deepEqual(errors,[],'browser errors '+width);
+  // Installer works even if Web Serial or its external script is unavailable.
+  await page.goto(url+'/');
+  await page.locator('#download').waitFor({state:'visible'});
+  assert.equal(await page.locator('#download').getAttribute('href'),'./firmware/lunny-sad-esp8266.bin');
+  assert.equal(await page.locator('#flashAddress').textContent(),'0x0000');
+  await layout('installer');
+  assert.deepEqual(errors,[],'installer browser errors '+width);
+  await context.close();
+  console.log('Browser layout/navigation/schedule/download OK:',width+'px');
+ }
+ }finally{await browser.close()}
+}
+main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>server.close());

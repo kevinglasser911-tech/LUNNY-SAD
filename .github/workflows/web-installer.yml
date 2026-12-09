@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FIRMWARE_REF: 'bdd14fc04e964a6449eaed0dc84c453596c94d77'
+  FIRMWARE_REF: 'dfad6583a0a9ef0e4b114a67633fe742d2a336a6'
 
 jobs:
   build:
@@ -74,7 +74,7 @@ jobs:
           import json, pathlib
           root = pathlib.Path('site')
           manifest = json.loads((root/'manifest.json').read_text())
-          assert manifest['version'] == '18.3 beta'
+          assert manifest['version'] == '18.3.1 beta'
           assert len(manifest['builds']) == 1
           build = manifest['builds'][0]
           assert build['chipFamily'] == 'ESP8266'
@@ -83,6 +83,11 @@ jobs:
           assert 4096 <= len(data) < 4*1024*1024 and data[0] == 0xE9
           print('ESP8266 image:', len(data), 'bytes')
           PY
+      - name: Browser mobile and desktop smoke tests
+        run: |
+          npm install --prefix "$RUNNER_TEMP/lunny-browser" playwright@1.51.1
+          "$RUNNER_TEMP/lunny-browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/lunny-browser/node_modules" node web-installer/demo/test-browser.js site
       - name: Upload downloadable installer bundle
         uses: actions/upload-artifact@v4
         with:
