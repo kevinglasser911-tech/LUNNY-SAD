@@ -83,6 +83,7 @@ jobs:
           assert 4096 <= len(data) < 4*1024*1024 and data[0] == 0xE9
           print('ESP8266 image:', len(data), 'bytes')
           PY
+          python3 web-installer/prepare_download.py site
       - name: Browser mobile and desktop smoke tests
         run: |
           npm install --prefix "$RUNNER_TEMP/lunny-browser" playwright@1.51.1

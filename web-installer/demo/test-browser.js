@@ -63,7 +63,17 @@ async function main(){
   // Installer works even if Web Serial or its external script is unavailable.
   await page.goto(url+'/');
   await page.locator('#download').waitFor({state:'visible'});
-  assert.equal(await page.locator('#download').getAttribute('href'),'./firmware/lunny-sad-esp8266.bin');
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8'));
+  const name='lunny-sad-esp8266-v'+manifest.version.replace(/ /g,'-')+'.bin';
+  assert.equal(await page.locator('#download').getAttribute('href'),'./firmware/'+name);
+  assert.equal(await page.locator('#download').getAttribute('download'),name);
+  assert.equal(await page.locator('#fileName').textContent(),name);
+  assert.deepEqual(fs.readFileSync(path.join(root,'firmware',name)),fs.readFileSync(path.join(root,'firmware','lunny-sad-esp8266.bin')));
+  const downloading=page.waitForEvent('download');
+  await page.locator('#download').click();
+  const file=await downloading;
+  assert.equal(file.suggestedFilename(),name);
+  assert.equal(await file.failure(),null);
   assert.equal(await page.locator('#flashAddress').textContent(),'0x0000');
   await layout('installer');
   assert.deepEqual(errors,[],'installer browser errors '+width);

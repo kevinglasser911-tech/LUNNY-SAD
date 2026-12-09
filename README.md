@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/demo/"><img src="https://img.shields.io/badge/ДЕМО-ПОПРОБОВАТЬ-286d49?style=for-the-badge" alt="Открыть демо"></a>
   <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/"><img src="https://img.shields.io/badge/USB-УСТАНОВИТЬ-35677e?style=for-the-badge" alt="Установить через USB"></a>
-  <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/firmware/lunny-sad-esp8266.bin"><img src="https://img.shields.io/badge/BIN-СКАЧАТЬ-4d7960?style=for-the-badge" alt="Скачать BIN"></a>
+  <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title"><img src="https://img.shields.io/badge/BIN-СКАЧАТЬ-4d7960?style=for-the-badge" alt="Скачать BIN"></a>
 </p>
 
 ## Возможности
@@ -111,7 +111,7 @@
 
 ## Установка и первый запуск
 
-**v18.3.1 beta · NodeMCU ESP8266 (4 МБ).** Публикация v18.3.1 выполняется только после проверок. Страница установки показывает фактически опубликованную версию. Физические испытания ещё не завершены.
+**v18.3.1 beta · NodeMCU ESP8266 (4 МБ).** Компиляция и браузерные проверки v18.3.1 успешно завершены; страница установки показывает фактически опубликованный BIN. Страница установки показывает фактически опубликованную версию. Физические испытания ещё не завершены.
 
 1. Подключите плату по USB к компьютеру кабелем с передачей данных. Отключите силовую нагрузку.
 2. Откройте [веб-прошивальщик](https://kevinglasser911-tech.github.io/LUNNY-SAD/) в Chrome или Edge, выберите COM-порт и установите прошивку. Arduino IDE не требуется.
@@ -123,7 +123,7 @@
 
 ### Альтернативная установка через ESP Tool
 
-1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/firmware/lunny-sad-esp8266.bin). Для этой сборки достаточно одного файла.
+1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v18.3.1-beta.bin`.
 2. Откройте [официальный ESP Tool](https://espressif.github.io/esptool-js/) на компьютере в Chrome или Edge. Подключите плату по USB с отключённой силовой нагрузкой.
 3. Выберите скорость 115200, нажмите Connect и выберите COM-порт. Проверьте, что определён ESP8266.
 4. В Program выберите BIN, укажите Flash Address `0x0000`. Оставьте параметры Flash без изменения (Keep, если доступны); для сохранения настроек не включайте Erase all.
@@ -147,7 +147,7 @@
 
 ## Обновление прошивки
 
-Откройте **Настройки → Обновление**, проверьте версию, скачайте [актуальный BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/firmware/lunny-sad-esp8266.bin) и выберите его в панели. Не отключайте питание до перезагрузки. Проверка версии требует интернета на телефоне; установка сохранённого файла работает локально.
+Откройте **Настройки → Обновление**, проверьте версию, скачайте [актуальный BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title) и выберите его в панели. Не отключайте питание до перезагрузки. Проверка версии требует интернета на телефоне; установка сохранённого файла работает локально.
 
 <details>
 <summary>Показать экран обновления</summary>
