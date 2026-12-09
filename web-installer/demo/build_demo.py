@@ -16,7 +16,7 @@ replace('<title>Лунный сад — умное освещение</title>', 
 # Demo has separate browser presentation settings; it cannot change the hardware.
 for key in ('lunny-theme-v2','lunny-metrics-v1','lunny-economy'):
     html = html.replace(key, 'demo-'+key)
-replace('<p>Управление оранжереей</p>', '<p>Интерактивная демоверсия · v18.3.1</p>')
+# The project brand is now supplied by the virtual profile.
 replace('</style>', '''
 .demo-intro{grid-column:1/-1;margin:0 0 16px;padding:13px 15px;border:1px solid var(--accent-border);background:var(--green2);border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .demo-intro strong{font-size:13px;color:var(--green)}.demo-intro p{font-size:12px;margin:3px 0 0;color:var(--ink)}.demo-intro a{font-size:12px;color:var(--green);white-space:nowrap;font-weight:650}
@@ -47,7 +47,7 @@ replace('<div class="clock-reminder" id="clockReminder"', '''
 </details><div class="clock-reminder" id="clockReminder"''')
 replace('<a class="btn" href="/setup">Изменить сеть</a>', '''<button class="btn" type="button" onclick="demoNetwork()">Изменить режим</button>''')
 replace('<p class="desc">Домашняя сеть или автономная работа</p>', '''<p class="desc">Виртуальная сеть. Реальные сети и пароли не используются.</p><div class="field"><label for="demoWifi">Режим подключения</label><select id="demoWifi"><option value="HOME+NET">Домашняя сеть с интернетом</option><option value="HOME">Домашняя сеть без интернета</option><option value="AP">Автономная точка доступа</option></select></div>''')
-replace('<a class="btn" href="/update">Проверить обновления</a>', '''<button class="btn outline" type="button" onclick="notify('Демо: установлена актуальная v18.3.1 beta')">Проверить обновления</button><a class="btn" href="../">Открыть веб-прошивальщик</a>''')
+replace('<a class="btn" href="/update">Проверить обновления</a>', '''<button class="btn outline" type="button" onclick="notify('Демо: установлена актуальная v19.0 beta')">Проверить обновления</button><a class="btn" href="../">Открыть веб-прошивальщик</a>''')
 replace('<p class="hint">Во время записи не отключайте питание контроллера.</p>', '<p class="hint">В демо запись прошивки отключена. Для реальной установки откройте веб-прошивальщик.</p>')
 replace('accept=".lsb,text/plain"', 'accept=".json,application/json"')
 replace('Пароли Wi-Fi и суточные накопления не включаются.', 'Демо-файл JSON предназначен только для этой страницы и несовместим с резервными копиями физической платы.')
@@ -62,7 +62,7 @@ function syncDemoControls(){const e=demo.environment();document.querySelectorAll
 function demoRefresh(){return refreshNow().catch(e=>notify(e.message,true))}
 function demoScenario(kind){if(kind==='evening'){demo.setEnvironment('rawLux',100);demo.setEnvironment('timeMinute',1080)}else if(kind==='room'){demo.setEnvironment('roomLux',30000)}else{demo.setEnvironment('rawLux',kind==='sun'?12000:1200)}syncDemoControls();demoRefresh()}
 function demoNetwork(){demo.setEnvironment('wifi',$('demoWifi').value);demoRefresh();notify('Виртуальный режим сети изменён')}
-function resetDemo(){if(!confirm('Вернуть исходное состояние демоверсии?'))return;demo.reset();dirtyControls.clear();dirtyPlants.clear();plantHomeKey=plantEditKey=historyKey=graphsKey='';syncDemoControls();demoRefresh();notify('Демо сброшено')}
+function resetDemo(){if(!confirm('Вернуть исходное состояние демоверсии?'))return;demo.reset();projectRev=null;projectDraft=null;dirtyControls.clear();dirtyPlants.clear();plantHomeKey=plantEditKey=historyKey=graphsKey='';syncDemoControls();demoRefresh();notify('Демо сброшено')}
 let envTimer=null;document.querySelectorAll('[data-env]').forEach(el=>el.addEventListener('input',()=>{if(el.type!=='checkbox'){const out=$(el.id+'Out');if(out)out.value=el.value+el.dataset.unit}demo.setEnvironment(el.dataset.env,el.type==='checkbox'?el.checked:Number(el.value));clearTimeout(envTimer);envTimer=setTimeout(demoRefresh,80)}));
 '''+html[b:]
 # Dedicated demo backup actions; never fetch or send controller data.

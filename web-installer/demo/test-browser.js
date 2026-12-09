@@ -28,7 +28,7 @@ async function main(){
   }
   await page.goto(url+'/demo/');
   await page.waitForFunction(()=>typeof controllerConnected!=='undefined'&&controllerConnected);
-  for(const route of ['home','plants','schedule','events','settings','settings/display','settings/light','settings/time','settings/network','settings/update','settings/system','settings/theme']){
+  for(const route of ['home','plants','schedule','events','settings','settings/display','settings/light','settings/time','settings/network','settings/update','settings/system','settings/admin','settings/theme']){
    await page.evaluate(r=>location.hash='#'+r,route);
    const id=route.split('/')[0];
    await page.locator('#'+id+'.active').waitFor();
@@ -60,6 +60,25 @@ async function main(){
   await page.waitForFunction(()=>state.maxMin1===330&&!actionPending);
   await layout('schedule after save');
   assert.deepEqual(errors,[],'browser errors '+width);
+  await page.evaluate(()=>location.hash='#settings/admin');
+  await page.locator('#setting-admin').waitFor({state:'visible'});
+  await page.locator('#projectTitle').fill('Домашний климат');
+  await page.locator('#projectSaveBtn').click();
+  await page.waitForFunction(()=>currentProject.title==='Домашний климат'&&!actionPending);
+  assert.equal(await page.locator('#projectBrandTitle').textContent(),'Домашний климат');
+  await page.locator('button[onclick="projectPreset(\'weather\')"]').click();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#projectSaveBtn').click();
+  await page.waitForFunction(()=>currentProject.channels===0&&!actionPending);
+  assert.equal(await page.locator('.tab[data-page="plants"]').isVisible(),false);
+  assert.equal(await page.locator('.tab[data-page="schedule"]').isVisible(),false);
+  assert.equal(await page.locator('[data-setting="admin"]').isVisible(),true);
+  await layout('administrator weather');
+  await page.evaluate(()=>location.hash='#home');
+  await page.locator('#home.active').waitFor();
+  assert.equal(await page.locator('.lamp-card').first().isVisible(),false);
+  await layout('weather home');
+  assert.deepEqual(errors,[],'admin browser errors '+width);
   // Installer works even if Web Serial or its external script is unavailable.
   await page.goto(url+'/');
   await page.locator('#download').waitFor({state:'visible'});

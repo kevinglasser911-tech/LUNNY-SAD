@@ -59,3 +59,19 @@ forced.request('/api/lights',{state:'OFF'});assert.equal(fs().r1,false);forced.r
 for(const plant of fs().plants.filter(p=>p.channel===1)){forced.request('/api/plant/edit',{...plant,goal:1000,active:1})}assert.equal(fs().r1,false);
 forced.request('/api/clock',{local:'2026-06-16T08:00:00'});assert.equal(fs().eveningLatched,false);assert.equal(fs().r1,false);
 console.log('Evening mode: daylight, sustained dusk, room light, spill, missing sensor, dose accumulation, cutoff, pause, goal and next day passed.');
+
+const admin=globalThis.LunnyDemo.create({now:()=>now});const ap=()=>JSON.parse(admin.request('/api/project')),ast=()=>JSON.parse(admin.request('/api/status'));
+assert.equal(ap().plants,1);assert.equal(ap().channels,3);
+assert.throws(()=>admin.request('/api/project',{...ap(),channels:0,plants:0,confirm:0}));
+admin.request('/api/project',{...ap(),title:'Метеостанция',plants:0,channels:0,confirm:1});
+assert.equal(ast().allLightsPaused,true);assert.equal(ast().r1,false);assert.equal(ast().r2,false);
+assert.throws(()=>admin.request('/api/relay',{ch:1,state:'ON'}));
+assert.throws(()=>admin.request('/api/plant/add',{name:'Тест',goal:2000,factor:1,channel:1}));
+assert.equal(ast().plants.length,3);assert.equal(ap().title,'Метеостанция');
+assert.throws(()=>admin.request('/api/project',{...ap(),order:'0000'}));
+admin.request('/api/project',{...ap(),channels:1,confirm:1});
+admin.request('/api/lights',{state:'RESUME'});assert.equal(ast().r1,false);
+admin.request('/api/schedule',{ch:1,start:'00:00',end:'00:00',days:127,luxOn:2500,luxOff:3500,maxMinutes:0,mode:1});
+assert.equal(ast().r1,true);assert.equal(ast().r2,false);
+admin.request('/api/project',{...ap(),title:'Контроллер',name1:'Вентилятор',icon:4,confirm:0});assert.equal(ast().allLightsPaused,false);assert.equal(ast().lampName1,'Вентилятор');
+console.log('Project profiles: validation, confirmation, hardware disable, plant preservation and generic schedule passed.');

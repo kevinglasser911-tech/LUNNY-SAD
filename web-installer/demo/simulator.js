@@ -13,11 +13,13 @@ const num=(v,lo,hi,integer=false)=>{
 const flag=v=>num(v,0,1,true);
 const localDate=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19);
 const clockText=d=>[d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':');
+const defaultProject=()=>({title:'',subtitle:'',version:'',plantsLabel:'',scheduleLabel:'',eventsLabel:'',name1:'',name2:'',hidden:0,channels:3,plants:1,icon:0,icon1:1,icon2:1,wide:0,order:'0123'});
+function validateProject(data){const p={};for(const [k,max] of Object.entries({title:47,subtitle:71,version:19,plantsLabel:23,scheduleLabel:23,eventsLabel:23,name1:47,name2:47})){const v=data[k];if(typeof v!=='string'||new TextEncoder().encode(v.trim()).length>max||/[\x00-\x1f]/.test(v))throw Error('Неверное название');p[k]=v.trim()}for(const [k,max] of Object.entries({hidden:255,channels:3,plants:1,icon:11,icon1:11,icon2:11,wide:15}))p[k]=num(data[k],0,max,true);if(typeof data.order!=='string'||[...data.order].sort().join('')!=='0123')throw Error('Порядок карточек');p.order=data.order;return p}
 function initial(now,legacy=false){
  const start=new Date(2026,5,15,12,40,0).getTime();
  return {v:1,boot:now,updated:now,virtual:start,rawLux:3240,roomLux:0,duskAt:null,physicalSpill1:1500,physicalSpill2:800,test:{stage:0,error:0,mask:0,sample:0,base:0,spill1:0,spill2:0,at:0,beat:0,background:0},rawTemp:23.5,rawHumidity:56,rawPressure:1012,
    connected:{sensor:true,aht:true,bmp:true,rtc:true,oled:true},nextId:4,
-   cfg:{ip:'192.0.2.18',wifi:'HOME+NET',ssid:'LUNNY-DEMO',tz:'MSK-3',rtc:true,clockMode:0,clockSource:1,
+   cfg:{project:defaultProject(),profileRev:1,ip:'192.0.2.18',wifi:'HOME+NET',ssid:'LUNNY-DEMO',tz:'MSK-3',rtc:true,clockMode:0,clockSource:1,
      sensor:true,oled:true,rtcFound:true,rtcValid:true,weekday:1,lux:3240,ahtOK:true,bmpOK:true,
      climateValid:true,ahtDataValid:true,bmpDataValid:true,airTemp:23.5,airHumidity:56,pressure:1012,
      allLightsPaused:false,r1:true,r2:false,days1:127,days2:127,
@@ -103,12 +105,14 @@ function create(options={}){
    else if(ambient>=c['luxOff'+ch])m.demand[i]=false;
    const need=c.plants.some(p=>p.channel===ch&&p.active&&p.dose<p.goal);
    let on=false,reason='';
-   if(active&&test.stage<8){on=!!(phaseMask&(1<<i));reason='Проверка засветки датчика'}
+   if(!(c.project.channels&(1<<i)))reason='Канал отключён администратором';
+   else if(active&&test.stage<8){on=!!(phaseMask&(1<<i));reason='Проверка засветки датчика'}
    else if(c.allLightsPaused)reason='Общая пауза освещения';
    else if(limit)reason='Дневной лимит достигнут';
    else if(manual){on=c['manualOn'+ch];reason=on?'Ручное включение':'Ручное выключение'}
    else if(!m.clockValid)reason='Установите время';
    else if(!schedule(ch,d))reason='Вне расписания';
+   else if(!c.project.plants&&mode!==1)reason='Модуль растений отключён — выберите расписание';
    else if(mode===2){on=c.eveningLatched&&day===m.day&&need&&c['lampLux'+ch]>0;reason=!c.eveningLatched?'Дневной цикл: ожидание сумерек':!need?'Норма растений набрана':on?'Вечерний досвет: датчик не влияет':'Укажите вклад лампы'}
    else if(!smart){on=true;reason='Работа по расписанию'}
    else if(!c.sensor||!c.windowValid)reason='Нет данных BH1750';
@@ -119,7 +123,7 @@ function create(options={}){
    c['plantLux'+ch]=round(ambient+(on?c['lampLux'+ch]:0));
   }
   for(const p of c.plants){
-   if(p.active&&m.clockValid&&day===m.day&&!active)p.dose=Math.min(200000000,round(p.dose+c['plantLux'+p.channel]*p.factor*dt/3600));
+   if(c.project.plants&&(c.project.channels&(1<<(p.channel-1)))&&p.active&&m.clockValid&&day===m.day&&!active)p.dose=Math.min(200000000,round(p.dose+c['plantLux'+p.channel]*p.factor*dt/3600));
    p.percent=clamp(Math.round(p.dose/p.goal*100),0,100);
   }
   const ends=[c.timer1,c.timer2].filter(v=>v>0);c.oledTimerSec=ends.length?Math.min(...ends):0;
@@ -138,13 +142,21 @@ function create(options={}){
  function request(path,data){
   tick();const c=m.cfg;const [url,query='']=path.split('?');
   if(m.test.stage>0&&m.test.stage<8&&data&&url!=='/api/light-test'&&!(url==='/api/lights'&&data.state==='OFF'))throw Error('Сначала завершите проверку');
+  if(data&&!c.project.plants&&(url.startsWith('/api/plant/')||url==='/api/light-estimate'))throw Error('Модуль растений отключён');
   switch(url){
+   case '/api/project':{
+     if(!data)return JSON.stringify({...c.project,name1:c.lampName1,name2:c.lampName2});
+     const p=validateProject(data),change=p.channels!==c.project.channels||p.plants!==c.project.plants;
+     if(change&&String(data.confirm)!=='1')throw Error('Подтвердите остановку оборудования');
+     if(change){c.allLightsPaused=true;c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0];m.test.stage=0;m.duskAt=null;}
+     c.project=p;c.lampName1=p.name1;c.lampName2=p.name2;c.profileRev++;changed();return JSON.stringify(p);
+   }
    case '/api/light-test':{
      const test=m.test;
      if(!data){test.beat=now();return JSON.stringify(test)}
      if(data.action==='start'){
        if(!c.sensor||c.allLightsPaused||test.stage>0&&test.stage<8)throw Error('Датчик недоступен или проверка уже идёт');
-       const mask=num(data.mask,1,3,true);for(let i=0;i<2;i++)if(mask&(1<<i)&&c['maxMin'+(i+1)]&&m.used[i]+25>c['maxMin'+(i+1)]*60)throw Error('Суточный лимит');
+       const mask=num(data.mask,1,3,true);if(!c.project.plants||(mask&c.project.channels)!==mask)throw Error('Модуль или канал отключён');for(let i=0;i<2;i++)if(mask&(1<<i)&&c['maxMin'+(i+1)]&&m.used[i]+25>c['maxMin'+(i+1)]*60)throw Error('Суточный лимит');
        m.test={stage:1,error:0,mask,sample:m.rawLux+m.roomLux,base:m.rawLux+m.roomLux,spill1:0,spill2:0,at:now(),beat:now(),background:m.rawLux+m.roomLux};tick();
      }else if(data.action==='cancel'){test.stage=9;test.error=5;tick()}
      else if(data.action==='apply'){
@@ -160,7 +172,7 @@ function create(options={}){
    case '/api/history':return JSON.stringify(m.history);
    case '/api/relay':{
     const ch=num(data.ch,1,2,true),cmd=data.state;if(!['ON','OFF','AUTO'].includes(cmd))throw Error('Неизвестная команда');
-    if(cmd==='ON'&&c.allLightsPaused)throw Error('Сначала снимите общую паузу');
+    if(!(c.project.channels&(1<<(ch-1)))&&cmd!=='OFF')throw Error('Канал отключён');if(cmd==='ON'&&c.allLightsPaused)throw Error('Сначала снимите общую паузу');
     if(cmd==='ON'&&c['maxMin'+ch]&&m.used[ch-1]>=c['maxMin'+ch]*60)throw Error('Суточный лимит достигнут');
     c['manual'+ch]=cmd!=='AUTO';c['manualOn'+ch]=cmd==='ON';const mins=num(data.minutes??0,0,120,true);m.timers[ch-1]=cmd==='ON'&&mins?now()+mins*60000:0;tick();return 'Демо: команда выполнена';
    }
@@ -169,7 +181,7 @@ function create(options={}){
    case '/api/plant/edit':{const p=c.plants.find(x=>x.id===Number(data.id));if(!p)throw Error('Растение не найдено');Object.assign(p,plantData(data));return changed()}
    case '/api/plant/delete':{const id=Number(data.id);if(!c.plants.some(x=>x.id===id))throw Error('Растение не найдено');c.plants=c.plants.filter(p=>p.id!==id);return changed()}
    case '/api/evening':{const earliest=num(data.earliest,0,1438,true),latest=num(data.latest,1,1439,true),threshold=num(data.threshold,20,5000,true),confirm=num(data.confirm,1,60,true);if(earliest>=latest)throw Error('Проверьте время');for(let ch=1;ch<=2;ch++)if(c['autoMode'+ch]===2&&(minute(c['start'+ch])>latest||minute(c['end'+ch])<=latest))throw Error('Крайнее время должно входить в расписание');Object.assign(c,{eveningEarliest:earliest,eveningLatest:latest,eveningThreshold:threshold,eveningConfirm:confirm});m.duskAt=null;return changed()}
-   case '/api/schedule':{
+   case '/api/schedule':{if(!c.project.plants&&Number(data.mode)!==1)throw Error('Выберите расписание');
     const ch=num(data.ch,1,2,true),re=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
     if(!re.test(data.start)||!re.test(data.end))throw Error('Некорректное время');
     const on=num(data.luxOn,50,30000,true),off=num(data.luxOff,on+1,40000,true),mode=num(data.mode,0,2,true);if(mode===2&&(minute(data.start)>c.eveningLatest||minute(data.end)<=c.eveningLatest))throw Error('Интервал должен включать крайнее время досвета');
@@ -214,7 +226,7 @@ function create(options={}){
    const keys=['eveningEarliest','eveningLatest','eveningThreshold','eveningConfirm','ambientPercent','lampLux1','lampLux2','spill1','spill2','spillCalibrated','lampName1','lampName2','calLux','calTemp','calHumidity','calPressure','clockMode','tz','plants'];
    for(let ch=1;ch<=2;ch++)for(const k of ['start','end','days','luxOn','luxOff','maxMin','modeSmart','autoMode'])keys.push(k+ch);
    for(const k of Object.keys(oled))keys.push('oled'+k[0].toUpperCase()+k.slice(1));
-   for(const k of keys)c[k]=restored[k];m.nextId=Math.max(0,...c.plants.map(x=>x.id))+1;c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0];changed();return 'Демо: резервная копия восстановлена';
+   for(const k of keys)c[k]=restored[k];if(p.project){const next=validateProject({...p.project,name1:c.lampName1,name2:c.lampName2});if(next.channels!==c.project.channels||next.plants!==c.project.plants)c.allLightsPaused=true;c.project=next;c.profileRev++}m.nextId=Math.max(0,...c.plants.map(x=>x.id))+1;c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0];changed();return 'Демо: резервная копия восстановлена';
   }catch(e){m=old;throw e}
  }
  function setEnvironment(key,value){
