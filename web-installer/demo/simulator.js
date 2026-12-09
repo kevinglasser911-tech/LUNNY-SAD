@@ -1,0 +1,194 @@
+/* Browser-only LUNNY-SAD demonstration. No network, USB, or controller access. */
+(function(root){
+'use strict';
+const clone=v=>JSON.parse(JSON.stringify(v));
+const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+const pad=n=>String(n).padStart(2,'0');
+const minute=s=>Number(s.slice(0,2))*60+Number(s.slice(3,5));
+const round=(v,n=1)=>Math.round(v*10**n)/10**n;
+const clean=v=>String(v??'').trim();
+const num=(v,lo,hi,integer=false)=>{
+ const n=Number(v);if(v===''||v===null||v===undefined||!Number.isFinite(n)||n<lo||n>hi||(integer&&!Number.isInteger(n)))throw Error('Проверьте диапазон значений');return n;
+};
+const flag=v=>num(v,0,1,true);
+const localDate=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19);
+const clockText=d=>[d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':');
+function initial(now){
+ const start=new Date(2026,5,15,12,40,0).getTime();
+ return {v:1,boot:now,updated:now,virtual:start,rawLux:3240,rawTemp:23.5,rawHumidity:56,rawPressure:1012,
+   connected:{sensor:true,aht:true,bmp:true,rtc:true,oled:true},nextId:4,
+   cfg:{ip:'192.0.2.18',wifi:'HOME+NET',ssid:'LUNNY-DEMO',tz:'MSK-3',rtc:true,clockMode:0,clockSource:1,
+     sensor:true,oled:true,rtcFound:true,rtcValid:true,weekday:1,lux:3240,ahtOK:true,bmpOK:true,
+     climateValid:true,ahtDataValid:true,bmpDataValid:true,airTemp:23.5,airHumidity:56,pressure:1012,
+     allLightsPaused:false,r1:true,r2:false,days1:127,days2:127,
+     start1:'08:00',end1:'20:00',start2:'09:00',end2:'18:00',
+     modeSmart1:true,modeSmart2:true,mode1:'SMART',mode2:'SMART',
+     manual1:false,manual2:false,manualOn1:false,manualOn2:false,manualUntil1:0,manualUntil2:0,
+     luxOn1:4000,luxOff1:5500,luxOn2:2500,luxOff2:3500,maxMin1:480,maxMin2:420,
+     usedMin1:205,usedMin2:125,timer1:0,timer2:0,reason1:'Недостаточно света · досвет',reason2:'Естественного света достаточно',
+     oledCountdown:1,oledBrightness:180,oledSplash:1,oledAwake:true,oledPageMode:0,oledCurrentPage:0,
+     oledRotateSeconds:7,oledSleepMinutes:0,oledNightEnabled:1,oledNightBrightness:24,oledNightStart:22,oledNightEnd:7,
+     oledTimerSec:0,oledSize:0,oledAddress:0,oledShowIP:1,oledFlip:0,oledSkipMissing:1,oledI2cErrors:0,oledNightActive:false,
+     ambientPercent:100,lampLux1:8000,lampLux2:6000,plantLux1:11240,plantLux2:3240,
+     lampName1:'',lampName2:'',calLux:100,calTemp:0,calHumidity:0,calPressure:0,resetReason:'Виртуальный запуск',
+     loopMax:32,uptime:0,wifiReconnects:0,eepromCommits:0,heapBlock:21824,heapFrag:5,rssi:-54,seenSensors:31,
+     panelMask:0,freeHeap:26352,minFreeHeap:24768,sensorAge:0,sensorErrors:0,
+     plants:[
+       {id:1,name:'Фикус Бенджамина',goal:84000,dose:43600,factor:1,channel:1,active:true,percent:52},
+       {id:2,name:'Фиалка (сенполия)',goal:90000,dose:61200,factor:1,channel:2,active:true,percent:68},
+       {id:3,name:'Орхидея фаленопсис',goal:78000,dose:38200,factor:1,channel:1,active:true,percent:49}
+     ]},
+   timers:[0,0],used:[205*60,125*60],demand:[true,false],clockValid:true,
+   journal:[[16,0,Math.floor(start/1000)],[1,0,Math.floor(start/1000)],[5,0,Math.floor(start/1000)],[11,0,Math.floor(start/1000)]],
+   history:Array.from({length:24},(_,i)=>[i*1800,Math.round((1200+4200*Math.max(0,Math.sin(i/23*Math.PI)))/10),Math.round(220+18*Math.sin(i/23*Math.PI)),Math.round(58-8*Math.sin(i/23*Math.PI)),1011+Math.round(Math.sin(i/7)),15]),
+   lastHistory:0,oledTouch:now,day:new Date(start).toDateString()};
+}
+function create(options={}){
+ const now=options.now||Date.now;
+ let m=initial(now());
+ const uptime=()=>Math.floor((now()-m.boot)/1000)+43200;
+ const event=code=>{m.journal.unshift([code,uptime(),m.clockValid?Math.floor(m.virtual/1000):0]);m.journal.length=Math.min(24,m.journal.length)};
+ const schedule=(ch,d)=>{
+  const c=m.cfg,mask=c['days'+ch],a=minute(c['start'+ch]),b=minute(c['end'+ch]),t=d.getHours()*60+d.getMinutes(),day=d.getDay();
+  if(a===b)return !!(mask&(1<<day));
+  if(a<b)return !!(mask&(1<<day))&&t>=a&&t<b;
+  return (t>=a&&!!(mask&(1<<day)))||(t<b&&!!(mask&(1<<((day+6)%7))));
+ };
+ function tick(){
+  const t=now(),dt=Math.max(0,Math.min(120,(t-m.updated)/1000));
+  m.virtual+=Math.max(0,t-m.updated);m.updated=t;
+  const c=m.cfg,d=new Date(m.virtual);
+  if(m.clockValid&&m.day!==d.toDateString()){m.day=d.toDateString();m.used=[0,0];c.plants.forEach(p=>p.dose=0);m.demand=[false,false]}
+  c.rtc=m.clockValid;c.time=m.clockValid?clockText(d):'--:--:--';c.weekday=d.getDay();
+  c.rtcFound=m.connected.rtc;c.rtcValid=m.connected.rtc&&m.clockValid;
+  c.clockSource=!m.clockValid?0:c.clockMode===1?3:c.clockMode===2?2:c.clockMode===3?1:m.connected.rtc?1:c.wifi==='HOME+NET'?2:3;
+  c.sensor=m.connected.sensor;c.ahtOK=c.ahtDataValid=m.connected.aht;c.bmpOK=c.bmpDataValid=m.connected.bmp;c.climateValid=c.ahtDataValid&&c.bmpDataValid;
+  c.oled=m.connected.oled&&c.oledSize!==2;
+  c.lux=c.sensor?round(clamp(m.rawLux*c.calLux/100,0,99999)):0;
+  c.airTemp=round(clamp(m.rawTemp+c.calTemp,-40,85));c.airHumidity=round(clamp(m.rawHumidity+c.calHumidity,0,100));c.pressure=round(m.rawPressure+c.calPressure);
+  c.sensorAge=c.sensor?0:999999;c.uptime=uptime();c.seenSensors=31;
+  c.rssi=c.wifi==='AP'?0:-54;
+  c.oledNightActive=!!c.oledNightEnabled&&m.clockValid&&c.oledNightStart!==c.oledNightEnd&&(c.oledNightStart<c.oledNightEnd?(d.getHours()>=c.oledNightStart&&d.getHours()<c.oledNightEnd):(d.getHours()>=c.oledNightStart||d.getHours()<c.oledNightEnd));
+  if(c.oledSleepMinutes&&t-m.oledTouch>=c.oledSleepMinutes*60000)c.oledAwake=false;
+  const pages=c.oledSkipMissing?[0,...(c.sensor?[1]:[]),...(c.ahtOK||c.bmpOK?[2]:[])]:[0,1,2];
+  c.oledCurrentPage=c.oledPageMode===3?pages[Math.floor((t-m.boot)/1000/c.oledRotateSeconds)%pages.length]:c.oledPageMode;
+  for(let ch=1;ch<=2;ch++){
+   const i=ch-1;
+   if(c['r'+ch])m.used[i]+=dt;
+   c['usedMin'+ch]=Math.floor(m.used[i]/60);
+   if(m.timers[i]&&t>=m.timers[i]){m.timers[i]=0;c['manual'+ch]=false;c['manualOn'+ch]=false}
+   c['timer'+ch]=m.timers[i]?Math.max(0,Math.ceil((m.timers[i]-t)/1000)):0;
+   const limit=c['maxMin'+ch]>0&&m.used[i]>=c['maxMin'+ch]*60;
+   const smart=c['modeSmart'+ch],manual=c['manual'+ch];
+   const ambient=c.lux*c.ambientPercent/100;
+   if(ambient<=c['luxOn'+ch])m.demand[i]=true;
+   else if(ambient>=c['luxOff'+ch])m.demand[i]=false;
+   const need=c.plants.some(p=>p.channel===ch&&p.active&&p.dose<p.goal);
+   let on=false,reason='';
+   if(c.allLightsPaused)reason='Общая пауза освещения';
+   else if(limit)reason='Дневной лимит достигнут';
+   else if(manual){on=c['manualOn'+ch];reason=on?'Ручное включение':'Ручное выключение'}
+   else if(!m.clockValid)reason='Установите время';
+   else if(!schedule(ch,d))reason='Вне расписания';
+   else if(!smart){on=true;reason='Работа по расписанию'}
+   else if(!c.sensor)reason='Нет данных BH1750';
+   else if(!need)reason='Норма растений выполнена';
+   else {on=m.demand[i];reason=on?'Недостаточно света · досвет':'Естественного света достаточно'}
+   c['r'+ch]=on;c['reason'+ch]=reason;
+   c['mode'+ch]=manual?(c['manualOn'+ch]?'MANUAL ON':'MANUAL OFF'):(smart?'SMART':'SCHEDULE');
+   c['plantLux'+ch]=round(ambient+(on?c['lampLux'+ch]:0));
+  }
+  for(const p of c.plants){
+   if(p.active&&m.clockValid&&c.sensor)p.dose=Math.min(200000000,round(p.dose+c['plantLux'+p.channel]*p.factor*dt/3600));
+   p.percent=clamp(Math.round(p.dose/p.goal*100),0,100);
+  }
+  const ends=[c.timer1,c.timer2].filter(v=>v>0);c.oledTimerSec=ends.length?Math.min(...ends):0;
+  c.count=c.plants.length;
+ }
+ function changed(){m.cfg.eepromCommits++;tick();return 'Демо: настройки сохранены'}
+ function plantData(data){
+  const name=clean(data.name);if(!name||new TextEncoder().encode(name).length>63)throw Error('Проверьте название растения');
+  return {name,goal:num(data.goal,1000,2000000,true),factor:num(data.factor,.2,5),channel:num(data.channel,1,2,true),active:data.active===undefined?true:!!flag(data.active)};
+ }
+ function snapshot(){
+  // Demo backup is intentionally NOT compatible with device .lsb files.
+  const data=clone(m.cfg);return JSON.stringify({format:'lunny-demo-v1',config:data});
+ }
+ function request(path,data){
+  tick();const c=m.cfg;const [url,query='']=path.split('?');
+  switch(url){
+   case '/api/status':{const out=clone(c);if(new URLSearchParams(query).get('summary')==='1')delete out.plants;return JSON.stringify(out)}
+   case '/api/events':return JSON.stringify(m.journal);
+   case '/api/history':return JSON.stringify(m.history);
+   case '/api/relay':{
+    const ch=num(data.ch,1,2,true),cmd=data.state;if(!['ON','OFF','AUTO'].includes(cmd))throw Error('Неизвестная команда');
+    if(cmd==='ON'&&c.allLightsPaused)throw Error('Сначала снимите общую паузу');
+    if(cmd==='ON'&&c['maxMin'+ch]&&m.used[ch-1]>=c['maxMin'+ch]*60)throw Error('Суточный лимит достигнут');
+    c['manual'+ch]=cmd!=='AUTO';c['manualOn'+ch]=cmd==='ON';const mins=num(data.minutes??0,0,120,true);m.timers[ch-1]=cmd==='ON'&&mins?now()+mins*60000:0;tick();return 'Демо: команда выполнена';
+   }
+   case '/api/lights':if(!['OFF','RESUME'].includes(data.state))throw Error('Команда');c.allLightsPaused=data.state==='OFF';if(c.allLightsPaused){c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0]}event(c.allLightsPaused?15:14);return changed();
+   case '/api/plant/add':if(c.plants.length>=30)throw Error('Достигнут лимит 30 растений');c.plants.push({id:m.nextId++,...plantData(data),dose:0,percent:0});return changed();
+   case '/api/plant/edit':{const p=c.plants.find(x=>x.id===Number(data.id));if(!p)throw Error('Растение не найдено');Object.assign(p,plantData(data));return changed()}
+   case '/api/plant/delete':{const id=Number(data.id);if(!c.plants.some(x=>x.id===id))throw Error('Растение не найдено');c.plants=c.plants.filter(p=>p.id!==id);return changed()}
+   case '/api/schedule':{
+    const ch=num(data.ch,1,2,true),re=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    if(!re.test(data.start)||!re.test(data.end))throw Error('Некорректное время');
+    const on=num(data.luxOn,50,30000,true),off=num(data.luxOff,on+1,40000,true);
+    Object.assign(c,{['start'+ch]:data.start,['end'+ch]:data.end,['days'+ch]:num(data.days,0,127,true),['luxOn'+ch]:on,['luxOff'+ch]:off,['maxMin'+ch]:num(data.maxMinutes,0,1440,true),['modeSmart'+ch]:num(data.mode,0,1,true)===0});
+    return changed();
+   }
+   case '/api/oled':{
+    const defs={size:[0,2],address:[0,2],showIP:[0,1],flip:[0,1],skipMissing:[0,1],countdown:[0,1],brightness:[1,255],splash:[0,1],pageMode:[0,3],rotateSeconds:[4,30],sleepMinutes:[0,120],nightEnabled:[0,1],nightBrightness:[1,255],nightStart:[0,23],nightEnd:[0,23]};
+    const patch={};for(const [k,[lo,hi]] of Object.entries(defs))patch['oled'+k[0].toUpperCase()+k.slice(1)]=num(data[k],lo,hi,true);
+    Object.assign(c,patch);c.oledAwake=true;m.oledTouch=now();return changed();
+   }
+   case '/api/oled/wake':c.oledAwake=true;m.oledTouch=now();return changed();
+   case '/api/light-estimate':Object.assign(c,{ambientPercent:num(data.ambientPercent,0,100),lampLux1:num(data.lampLux1,0,30000),lampLux2:num(data.lampLux2,0,30000)});return changed();
+   case '/api/clockmode':c.clockMode=num(data.mode,0,3,true);m.clockValid=c.clockMode!==3||m.connected.rtc;return changed();
+   case '/api/clock':{const d=new Date(data.local);if(!Number.isFinite(d.getTime()))throw Error('Некорректное время');m.virtual=d.getTime();m.clockValid=true;c.clockMode=1;return changed()}
+   case '/api/timezone':c.tz=clean(data.tz);return changed();
+   case '/api/preferences':{
+    const names=[clean(data.name1),clean(data.name2)];if(names.some(n=>new TextEncoder().encode(n).length>47))throw Error('Название слишком длинное');
+    Object.assign(c,{lampName1:names[0],lampName2:names[1],calLux:num(data.lux,25,200,true),calTemp:num(data.temp,-10,10),calHumidity:num(data.humidity,-20,20),calPressure:num(data.pressure,-50,50)});return changed();
+   }
+   case '/api/reboot':c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0];m.boot=now();m.journal=[];m.history=[];c.resetReason='Демо: программный перезапуск';event(16);tick();return 'Демо: перезапуск';
+   case '/api/factory-reset':if(data?.confirm!=='RESET')throw Error('Сброс не подтверждён');m=initial(now());return 'Демо: исходные данные восстановлены';
+   case '/api/backup':return snapshot();
+   default:throw Error('Эта функция не подключена в деморежиме');
+  }
+ }
+ function restoreDemo(raw){
+  if(typeof raw!=='string'||raw.length>100000)throw Error('Неверный размер');
+  let file;try{file=JSON.parse(raw)}catch(e){throw Error('Выберите резервную копию демоверсии .json')}
+  const p=file?.config;if(file?.format!=='lunny-demo-v1'||!p||!Array.isArray(p.plants)||p.plants.length>30)throw Error('Несовместимый файл демо');
+  // Validate all mutable fields through the same virtual API before replacing the current model.
+  const old=clone(m);
+  try{
+   const fresh=create({now});for(let ch=1;ch<=2;ch++)fresh.request('/api/schedule',{ch,start:p['start'+ch],end:p['end'+ch],days:p['days'+ch],luxOn:p['luxOn'+ch],luxOff:p['luxOff'+ch],maxMinutes:p['maxMin'+ch],mode:p['modeSmart'+ch]?0:1});
+   fresh.request('/api/preferences',{name1:p.lampName1,name2:p.lampName2,lux:p.calLux,temp:p.calTemp,humidity:p.calHumidity,pressure:p.calPressure});
+   fresh.request('/api/light-estimate',{ambientPercent:p.ambientPercent,lampLux1:p.lampLux1,lampLux2:p.lampLux2});
+   const oled={};for(const k of ['size','address','showIP','flip','skipMissing','countdown','brightness','splash','pageMode','rotateSeconds','sleepMinutes','nightEnabled','nightBrightness','nightStart','nightEnd'])oled[k]=p['oled'+k[0].toUpperCase()+k.slice(1)];
+   fresh.request('/api/oled',oled);fresh.request('/api/clockmode',{mode:p.clockMode});fresh.request('/api/timezone',{tz:p.tz});
+   for(const plant of JSON.parse(fresh.request('/api/status')).plants)fresh.request('/api/plant/delete',{id:plant.id});
+   for(const plant of p.plants){fresh.request('/api/plant/add',plant);const s=JSON.parse(fresh.request('/api/status'));fresh.request('/api/plant/edit',{...plant,id:s.plants.at(-1).id,active:plant.active?1:0})}
+   const restored=JSON.parse(fresh.request('/api/status'));const c=m.cfg;
+   const keys=['ambientPercent','lampLux1','lampLux2','lampName1','lampName2','calLux','calTemp','calHumidity','calPressure','clockMode','tz','plants'];
+   for(let ch=1;ch<=2;ch++)for(const k of ['start','end','days','luxOn','luxOff','maxMin','modeSmart'])keys.push(k+ch);
+   for(const k of Object.keys(oled))keys.push('oled'+k[0].toUpperCase()+k.slice(1));
+   for(const k of keys)c[k]=restored[k];m.nextId=Math.max(0,...c.plants.map(x=>x.id))+1;c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0];changed();return 'Демо: резервная копия восстановлена';
+  }catch(e){m=old;throw e}
+ }
+ function setEnvironment(key,value){
+  tick();const c=m.cfg;
+  const limits={rawLux:[0,20000],rawTemp:[0,40],rawHumidity:[0,100],rawPressure:[950,1050]};
+  if(limits[key])m[key]=num(value,...limits[key]);
+  else if(Object.hasOwn(m.connected,key)){const on=!!value;if(m.connected[key]!==on){m.connected[key]=on;const code={sensor:0,aht:2,bmp:4,rtc:6,oled:8}[key];event(code+(on?1:0));if(key==='sensor'&&!on)c.sensorErrors++;if(key==='rtc'&&c.clockMode===3)m.clockValid=on}}
+  else if(key==='clockValid'){const v=!!value;if(m.clockValid!==v){m.clockValid=v;event(v?13:12)}}
+  else if(key==='wifi'){if(!['HOME+NET','HOME','AP'].includes(value))throw Error('Режим Wi-Fi');c.wifi=value;c.ssid=value==='AP'?'LUNNY-SAD':'LUNNY-DEMO';c.ip=value==='AP'?'192.168.4.1':'192.0.2.18';event(value==='AP'?10:11)}
+  else throw Error('Неизвестный параметр');
+  tick();
+ }
+ return {request,restoreDemo,setEnvironment,environment:()=>({rawLux:m.rawLux,rawTemp:m.rawTemp,rawHumidity:m.rawHumidity,rawPressure:m.rawPressure,...m.connected,clockValid:m.clockValid,wifi:m.cfg.wifi}),reset:()=>{m=initial(now())}};
+}
+root.LunnyDemo={create};
+})(globalThis);

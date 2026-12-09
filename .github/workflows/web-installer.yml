@@ -66,6 +66,8 @@ jobs:
         run: |
           mkdir -p site/firmware
           cp web-installer/index.html web-installer/icon.svg web-installer/manifest.json site/
+          node web-installer/demo/test-simulator.js
+          python3 web-installer/demo/build_demo.py firmware-source/Lunny_Sad_v15_Green/web_page.h site/demo
           cp "$RUNNER_TEMP/lunny-build/Lunny_Sad_v15_Green.ino.bin" site/firmware/lunny-sad-esp8266.bin
           python3 - <<'PY'
           import json, pathlib
