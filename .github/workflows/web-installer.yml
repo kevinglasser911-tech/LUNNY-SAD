@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FIRMWARE_REF: '844547e6a74f649fc6db296e4025c28797ba7ac4'
+  FIRMWARE_REF: '9bec1ee34e69e36995130770854d68c8a9f27130'
 
 jobs:
   build:
@@ -56,6 +56,8 @@ jobs:
                       subprocess.run(['node', '--check', f.name], check=True)
               print(name, len(scripts), 'scripts checked')
           PY
+      - name: Generate compressed web pages
+        run: python3 firmware-source/tools/gzip_web.py firmware-source/Lunny_Sad_v15_Green
       - name: Compile NodeMCU firmware
         run: |
           test ! -f firmware-source/Lunny_Sad_v15_Green/wifi_config.h
@@ -69,7 +71,7 @@ jobs:
           import json, pathlib
           root = pathlib.Path('site')
           manifest = json.loads((root/'manifest.json').read_text())
-          assert manifest['version'] == '17.3 beta'
+          assert manifest['version'] == '18.0 beta'
           assert len(manifest['builds']) == 1
           build = manifest['builds'][0]
           assert build['chipFamily'] == 'ESP8266'
