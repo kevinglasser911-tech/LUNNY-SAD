@@ -40,6 +40,7 @@ void backupImport(){
   BackupV1* b=new(std::nothrow) BackupV1();if(!b){errorApi(503,"Недостаточно памяти");return;}
   memset(b,0,sizeof(*b));uint8_t* dst=(uint8_t*)b;bool ok=true;for(size_t i=0;i<raw.length()/2;i++){int hi=hexDigit(raw[2*i]),lo=hexDigit(raw[2*i+1]);if(hi<0||lo<0){ok=false;break;}dst[i]=(hi<<4)|lo;}
   if(!ok||b->size!=raw.length()/2||!validBackup(*b)||(!old&&!previous&&(!validEvening(b->eveningSettings)||b->eveningCrc!=crc32bytes((const uint8_t*)b,offsetof(BackupV1,eveningCrc))))||(!old&&(!validSpill(b->spill)||b->fullCrc!=crc32bytes((const uint8_t*)b,offsetof(BackupV1,fullCrc))))){delete b;errorApi(400,"Файл повреждён или несовместим");return;}
+  for(uint8_t ch=0;ch<2;ch++)if(b->channels[ch].mode==2){const ChannelConfig& c=b->channels[ch];uint16_t latest=(!old&&!previous)?b->eveningSettings.latest:evening.latest;if(c.startHour*60U+c.startMinute>latest||c.endHour*60U+c.endMinute<=latest){delete b;errorApi(400,"Резервная копия содержит несовместимое вечернее расписание");return;}}
   accountRelays();allOff();clearManualOverride(0);clearManualOverride(1);
   cfg.plantCount=b->plantCount;cfg.nextPlantId=1;memset(cfg.plants,0,sizeof(cfg.plants));memset(doseRemainder,0,sizeof(doseRemainder));
   for(uint8_t i=0;i<cfg.plantCount;i++){cfg.plants[i]=b->plants[i];cfg.plants[i].doseLuxHours=0;if(cfg.nextPlantId<=cfg.plants[i].id)cfg.nextPlantId=cfg.plants[i].id+1;}

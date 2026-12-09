@@ -153,7 +153,7 @@ WeeklySettings weekCfg={WEEKLY_SETTINGS_MAGIC,{0x7F,0x7F},0};
 // Independent smart-lighting settings live after the existing EEPROM records.
 struct SmartSettings { uint32_t magic; uint16_t luxOn[2]; uint16_t luxOff[2]; uint16_t maxMinutes[2]; uint32_t dailySeconds[2]; uint32_t doseDate; };
 const uint32_t SMART_SETTINGS_MAGIC=0x534D5431UL;
-SmartSettings smartCfg={SMART_SETTINGS_MAGIC,{2500,2500},{3500,3500},{480,480},{0,0},0};
+SmartSettings smartCfg={SMART_SETTINGS_MAGIC,{2500,2500},{3500,3500},{360,360},{0,0},0};
 bool luxDemand[2]={false,false};
 // Master lamp pause stored separately; does not alter existing plant/Wi-Fi settings.
 struct LightPauseSettings { uint32_t magic; uint32_t pauseDate; }; // 0=active, 0xFFFFFFFF=manual resume required
@@ -373,7 +373,7 @@ bool eveningNeeds(uint8_t ch){
   return false;
 }
 float eveningPlantAmbient(uint8_t ch){
-  if(!clockValid||evening.date!=dateKey(cachedRtcNow)||evening.latched||relayState[0]||relayState[1]||!windowLightValid)return 0;
+  if(!clockValid||evening.date!=dateKey(cachedRtcNow)||evening.latched||relayState[0]||relayState[1]||!sensorOK||!luxValid||!windowLightValid||millis()-lastSensorGoodAt>3000UL)return 0;
   // Count daylight only within the configured daytime observation window.
   if(!weeklyScheduleActive(cfg.channels[ch],cachedRtcNow,ch))return 0;
   uint16_t minute=cachedRtcNow.hour()*60U+cachedRtcNow.minute();
@@ -641,7 +641,7 @@ size_t weeklySettingsOffset(){return panelSettingsOffset()+sizeof(PanelSettings)
 size_t smartSettingsOffset(){return weeklySettingsOffset()+sizeof(WeeklySettings);}
 void loadSmartSettings(){
   EEPROM.get(smartSettingsOffset(),smartCfg);bool dirty=false;
-  if(smartCfg.magic!=SMART_SETTINGS_MAGIC){smartCfg={SMART_SETTINGS_MAGIC,{2500,2500},{3500,3500},{480,480},{0,0},0};dirty=true;}
+  if(smartCfg.magic!=SMART_SETTINGS_MAGIC){smartCfg={SMART_SETTINGS_MAGIC,{2500,2500},{3500,3500},{360,360},{0,0},0};dirty=true;}
   for(uint8_t i=0;i<2;i++){
     if(smartCfg.luxOn[i]<50||smartCfg.luxOn[i]>30000){smartCfg.luxOn[i]=2500;dirty=true;}
     if(smartCfg.luxOff[i]<=smartCfg.luxOn[i]||smartCfg.luxOff[i]>40000){smartCfg.luxOff[i]=3500;dirty=true;}
@@ -862,6 +862,7 @@ const char* channelReason(uint8_t ch){
   if(cfg.channels[ch].mode==2){
     if(relayCapReached(ch))return "Достигнут суточный лимит";
     if(!eveningLatched())return "Дневной цикл: ожидание сумерек";
+    bool any=false;for(uint8_t i=0;i<cfg.plantCount;i++)if(cfg.plants[i].active&&cfg.plants[i].channel==ch+1){any=true;break;}if(!any)return "Добавьте растение для этого канала";
     if(!eveningNeeds(ch))return "Норма растений набрана";
     if(!lightEstimate.lampLux[ch])return "Укажите вклад фитолампы у листьев";
     return relayState[ch]?"Вечерний досвет: датчик не влияет":"Вечерний досвет ожидает включения";
@@ -1197,7 +1198,7 @@ void setupApi(){
   }errorApi(400,"Неизвестная команда управления лампами.");});
  server.on("/api/week",HTTP_GET,[]{if(!authorizeWeb())return;server.send(200,"application/json",String("{\"days1\":")+String(weekCfg.days[0])+",\"days2\":"+String(weekCfg.days[1])+"}");});
  server.on("/api/smart",HTTP_GET,[]{if(!authorizeWeb())return;String j="{\"on1\":"+String(smartCfg.luxOn[0])+",\"on2\":"+String(smartCfg.luxOn[1])+",\"off1\":"+String(smartCfg.luxOff[0])+",\"off2\":"+String(smartCfg.luxOff[1])+",\"max1\":"+String(smartCfg.maxMinutes[0])+",\"max2\":"+String(smartCfg.maxMinutes[1])+",\"used1\":"+String(smartCfg.dailySeconds[0]/60UL)+",\"used2\":"+String(smartCfg.dailySeconds[1]/60UL)+"}";server.send(200,"application/json",j);});
- server.on("/api/smart",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long on=server.arg("luxOn").toInt(),off=server.arg("luxOff").toInt(),cap=server.arg("maxMinutes").toInt();int mode=server.arg("mode").toInt();if(ch<1||ch>2||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode<0||mode>2)){errorApi(400,"Проверьте пороги освещённости и суточный лимит");return;}uint8_t i=ch-1;smartCfg.luxOn[i]=(uint16_t)on;smartCfg.luxOff[i]=(uint16_t)off;smartCfg.maxMinutes[i]=(uint16_t)cap;cfg.channels[i].mode=(uint8_t)mode;luxDemand[i]=false;saveSmartSettings();persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Режим и параметры канала сохранены.");});
+ server.on("/api/smart",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long on=server.arg("luxOn").toInt(),off=server.arg("luxOff").toInt(),cap=server.arg("maxMinutes").toInt();int mode=server.arg("mode").toInt();if(ch<1||ch>2||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode<0||mode>2)){errorApi(400,"Проверьте пороги освещённости и суточный лимит");return;}uint8_t i=ch-1;if(mode==2&&(cfg.channels[i].startHour*60U+cfg.channels[i].startMinute>evening.latest||cfg.channels[i].endHour*60U+cfg.channels[i].endMinute<=evening.latest)){errorApi(400,"Интервал должен включать крайнее время досвета");return;}smartCfg.luxOn[i]=(uint16_t)on;smartCfg.luxOff[i]=(uint16_t)off;smartCfg.maxMinutes[i]=(uint16_t)cap;cfg.channels[i].mode=(uint8_t)mode;luxDemand[i]=false;saveSmartSettings();persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Режим и параметры канала сохранены.");});
  server.on("/api/week",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127){errorApi(400,"Проверьте дни недели");return;}weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain; charset=utf-8","Дни работы сохранены.");});
   server.on("/api/panels",HTTP_GET,[]{if(!authorizeWeb())return;server.send(200,"application/json",String("{\"mask\":")+String(panelCfg.hiddenMask)+",\"valid\":"+(panelSettingsValid?"true":"false")+"}");});
  server.on("/api/panels",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;long m=server.arg("mask").toInt();if(m<0||m>4095){errorApi(400,"Неверные настройки панелей");return;}schedulePanelSettingsSave((uint16_t)m);server.send(200,"text/plain; charset=utf-8","Настройки панелей приняты.");});
@@ -1289,7 +1290,7 @@ void setupApi(){
    saveWeeklySettings();saveSmartSettings();persist();automationPending=true;
    server.send(200,"text/plain; charset=utf-8","Расписание и параметры досвета приняты вместе.");
  });
- server.on("/api/channel",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")){errorApi(400,"Проверьте канал и дни недели");return;}ChannelConfig&c=cfg.channels[ch-1];uint8_t sh,sm,eh,em;if(!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)){errorApi(400,"Неверное расписание");return;}c.startHour=sh;c.startMinute=sm;c.endHour=eh;c.endMinute=em;weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Время и дни расписания сохранены.");});
+ server.on("/api/channel",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")){errorApi(400,"Проверьте канал и дни недели");return;}ChannelConfig&c=cfg.channels[ch-1];uint8_t sh,sm,eh,em;if(!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)){errorApi(400,"Неверное расписание");return;}if(c.mode==2&&((uint16_t)sh*60U+sm>evening.latest||(uint16_t)eh*60U+em<=evening.latest)){errorApi(400,"Интервал должен включать крайнее время досвета");return;}c.startHour=sh;c.startMinute=sm;c.endHour=eh;c.endMinute=em;weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Время и дни расписания сохранены.");});
 server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();if(ch<1||ch>2){errorApi(400,"Канал должен быть 1 или 2");return;}String action=server.arg("state");if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}accountRelays();if(action=="ON"&&relayCapReached(ch-1)){errorApi(409,"Суточный лимит достигнут");return;}long duration=0;if(server.hasArg("minutes")){String v=server.arg("minutes");duration=v.toInt();if(String(duration)!=v||duration<0||duration>120){errorApi(400,"Таймер 0–120 минут");return;}}setManualOverride(ch-1,action=="ON");manualTimerMs[ch-1]=0;if(action=="ON"&&duration){manualTimerAt[ch-1]=millis();manualTimerMs[ch-1]=(uint32_t)duration*60000UL;relayManualUntil[ch-1]=0;}setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(duration?"; по таймеру.":clockValid?"; до ближайшего события расписания.":"; без времени — до команды Авто."));});
  server.on("/api/clockmode",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String v=server.arg("mode");if(v!="0"&&v!="1"&&v!="2"&&v!="3"){errorApi(400,"Выберите источник времени");return;}clockCfg.mode=v.toInt();saveClockSettings();clockModePending=true;server.send(200,"text/plain; charset=utf-8","Источник времени сохранён.");});
  server.on("/api/timezone",HTTP_POST,[]{statusCacheDirty=true;
