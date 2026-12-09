@@ -30,3 +30,14 @@ demo.request('/api/clock',{local:'2026-06-15T12:40:00'});assert.equal(status().r
 assert.throws(()=>demo.request('/api/unknown'));
 assert.ok(Array.isArray(JSON.parse(demo.request('/api/history'))));
 console.log('Virtual controller: relay, timer, sensor failure/recovery, pause, plants, schedule, OLED, preferences, backup, network, clock and unknown-route tests passed.');
+
+const cal=globalThis.LunnyDemo.create({now:()=>now});
+cal.setEnvironment('rawLux',120);cal.setEnvironment('physicalSpill1',16000);cal.setEnvironment('physicalSpill2',800);
+assert.equal(JSON.parse(cal.request('/api/light-test',{action:'start',mask:3})).stage,1);
+for(let i=0;i<7;i++){now+=4000;cal.request('/api/light-test')}
+let result=JSON.parse(cal.request('/api/light-test'));assert.equal(result.stage,8);assert.equal(result.spill1,16000);assert.equal(result.spill2,800);
+cal.request('/api/light-test',{action:'apply',ambientPercent:25,lampLux1:8000,lampLux2:8000});
+let light=JSON.parse(cal.request('/api/status'));assert.equal(light.spill1,16000);assert.equal(light.windowLux,120);assert.equal(light.ambientLux,30);
+cal.request('/api/light-test',{action:'start',mask:3});cal.setEnvironment('rawLux',900);assert.equal(JSON.parse(cal.request('/api/light-test')).stage,9);
+cal.request('/api/light-test',{action:'start',mask:1});now+=13000;assert.equal(JSON.parse(cal.request('/api/light-test')).stage,9);
+console.log('Light calibration: two-lamp compensation, high spill, unstable background and heartbeat timeout passed.');

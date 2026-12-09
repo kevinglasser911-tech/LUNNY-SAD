@@ -16,7 +16,7 @@ replace('<title>Лунный сад — умное освещение</title>', 
 # Demo has separate browser presentation settings; it cannot change the hardware.
 for key in ('lunny-theme-v2','lunny-metrics-v1','lunny-economy'):
     html = html.replace(key, 'demo-'+key)
-replace('<p>Управление оранжереей</p>', '<p>Интерактивная демоверсия · v18.0</p>')
+replace('<p>Управление оранжереей</p>', '<p>Интерактивная демоверсия · v18.1</p>')
 replace('</style>', '''
 .demo-intro{grid-column:1/-1;margin:0 0 16px;padding:13px 15px;border:1px solid var(--accent-border);background:var(--green2);border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .demo-intro strong{font-size:13px;color:var(--green)}.demo-intro p{font-size:12px;margin:3px 0 0;color:var(--ink)}.demo-intro a{font-size:12px;color:var(--green);white-space:nowrap;font-weight:650}
@@ -32,10 +32,11 @@ replace('<div class="clock-reminder" id="clockReminder"', '''
 <details class="card demo-controls" id="demoControls">
  <summary>Управлять виртуальной оранжереей</summary>
  <p class="demo-explanation">Меняйте освещённость и климат, отключайте датчики и наблюдайте работу интерфейса и автоматики.</p>
- <div class="demo-range"><label for="demoLux">Освещение</label><output id="demoLuxOut">3240 лк</output><input id="demoLux" type="range" min="0" max="20000" step="50" value="3240" data-env="rawLux" data-unit=" лк"></div>
+ <div class="demo-range"><label for="demoLux">Дневной свет у окна (без ламп)</label><output id="demoLuxOut">3240 лк</output><input id="demoLux" type="range" min="0" max="20000" step="50" value="3240" data-env="rawLux" data-unit=" лк"></div>
  <div class="demo-range"><label for="demoTemp">Температура</label><output id="demoTempOut">23.5 °C</output><input id="demoTemp" type="range" min="0" max="40" step=".1" value="23.5" data-env="rawTemp" data-unit=" °C"></div>
  <div class="demo-range"><label for="demoHumidity">Влажность</label><output id="demoHumidityOut">56%</output><input id="demoHumidity" type="range" min="0" max="100" step="1" value="56" data-env="rawHumidity" data-unit="%"></div>
  <div class="demo-range"><label for="demoPressure">Давление</label><output id="demoPressureOut">1012 гПа</output><input id="demoPressure" type="range" min="950" max="1050" value="1012" data-env="rawPressure" data-unit=" гПа"></div>
+ <div class="demo-range"><label for="demoSpill1">Засветка от лампы 1</label><output id="demoSpill1Out">1500 лк</output><input id="demoSpill1" type="range" min="0" max="30000" step="100" value="1500" data-env="physicalSpill1" data-unit=" лк"></div><div class="demo-range"><label for="demoSpill2">Засветка от лампы 2</label><output id="demoSpill2Out">800 лк</output><input id="demoSpill2" type="range" min="0" max="30000" step="100" value="800" data-env="physicalSpill2" data-unit=" лк"></div>
  <div class="demo-checks">
  <label><input type="checkbox" data-env="sensor" checked>BH1750</label><label><input type="checkbox" data-env="aht" checked>AHT20</label>
  <label><input type="checkbox" data-env="bmp" checked>BMP280</label><label><input type="checkbox" data-env="rtc" checked>DS3231</label>
@@ -45,7 +46,7 @@ replace('<div class="clock-reminder" id="clockReminder"', '''
 </details><div class="clock-reminder" id="clockReminder"''')
 replace('<a class="btn" href="/setup">Изменить сеть</a>', '''<button class="btn" type="button" onclick="demoNetwork()">Изменить режим</button>''')
 replace('<p class="desc">Домашняя сеть или автономная работа</p>', '''<p class="desc">Виртуальная сеть. Реальные сети и пароли не используются.</p><div class="field"><label for="demoWifi">Режим подключения</label><select id="demoWifi"><option value="HOME+NET">Домашняя сеть с интернетом</option><option value="HOME">Домашняя сеть без интернета</option><option value="AP">Автономная точка доступа</option></select></div>''')
-replace('<a class="btn" href="/update">Проверить обновления</a>', '''<button class="btn outline" type="button" onclick="notify('Демо: установлена актуальная v18.0 beta')">Проверить обновления</button><a class="btn" href="../">Открыть веб-прошивальщик</a>''')
+replace('<a class="btn" href="/update">Проверить обновления</a>', '''<button class="btn outline" type="button" onclick="notify('Демо: установлена актуальная v18.1 beta')">Проверить обновления</button><a class="btn" href="../">Открыть веб-прошивальщик</a>''')
 replace('<p class="hint">Во время записи не отключайте питание контроллера.</p>', '<p class="hint">В демо запись прошивки отключена. Для реальной установки откройте веб-прошивальщик.</p>')
 replace('accept=".lsb,text/plain"', 'accept=".json,application/json"')
 replace('Пароли Wi-Fi и суточные накопления не включаются.', 'Демо-файл JSON предназначен только для этой страницы и несовместим с резервными копиями физической платы.')
