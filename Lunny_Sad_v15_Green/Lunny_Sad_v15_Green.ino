@@ -216,7 +216,7 @@ uint32_t loopMaxMs=0,loopStarted=0,wifiReconnects=0,eepromCommits=0,uptimeSecond
 bool wifiEverConnected=false;
 uint32_t manualTimerAt[2]={0,0},manualTimerMs[2]={0,0};
 uint32_t sensorRetryAt=0;uint8_t sensorRetryIndex=0,seenSensors=0,oledFailures=0;
-uint32_t oledFrameHash=0;bool oledFrameValid=false;
+uint32_t oledPageHashes[8]={0};bool oledFrameValid=false;
 uint32_t lastRelayChange[2]={0,0};
 struct EventRecord {uint32_t up,epoch;uint8_t code;};
 struct HistorySample {uint32_t up;uint16_t lux10,pressure;int16_t temp10;uint8_t humidity,mask;};
@@ -339,7 +339,7 @@ void updateDose(){
   }
   unsigned long ms=millis();
   if(!doseAt){doseAt=ms;return;}
-  unsigned long dt=ms-doseAt;doseAt=ms;
+  unsigned long dt=ms-doseAt;if(dt<500UL)return;doseAt=ms;
   if(dt>5000UL)dt=5000UL;
   const float h=(float)dt/3600000.0f;
   for(uint8_t i=0;i<cfg.plantCount;i++){
@@ -651,30 +651,28 @@ void savePanelSettings(){EEPROM.put(panelSettingsOffset(),panelCfg);commitSettin
 // Adafruit_SSD1306::display() calls yield() before and after I2C transfer on ESP8266.
 // yield() is illegal from SYS/lwIP callback context and causes Panic __yield.
 // This bounded I2C writer sends the 128x32 buffer in small packets without yield().
+bool oledTransferFailed(){
+  oledTransferErrors++;oledFrameValid=false;if(++oledFailures>=3){oledOK=false;statusCacheDirty=true;}return false;
+}
 bool flushOledNoYield(){
-  if(!oledOK||oledI2CAddress==0)return false;
-  const uint8_t *buffer=oled.getBuffer();
-  if(!buffer)return false;
-  uint32_t hash=crc32bytes(buffer,(uint16_t)128*oledHeight/8);if(oledFrameValid&&hash==oledFrameHash)return true;
-
-  Wire.beginTransmission(oledI2CAddress);
-  Wire.write((uint8_t)0x00); // command stream
-  Wire.write((uint8_t)0x21); // set column address
-  Wire.write((uint8_t)0);
-  Wire.write((uint8_t)127);
-  Wire.write((uint8_t)0x22); // set page address
-  Wire.write((uint8_t)0);
-  Wire.write((uint8_t)(oledHeight/8-1)); // 4 or 8 pages
-  if(Wire.endTransmission()!=0){oledTransferErrors++;oledFrameValid=false;if(++oledFailures>=3){oledOK=false;statusCacheDirty=true;}return false;}
-
-  // 16 data bytes + control byte per I2C transaction; safely below Wire buffer size.
-  for(uint16_t offset=0;offset<(uint16_t)128*oledHeight/8;offset+=16){
+  if(!oledOK||oledI2CAddress==0)return false;const uint8_t* buffer=oled.getBuffer();if(!buffer)return false;
+  const uint8_t pages=oledHeight/8;
+  for(uint8_t page=0;page<pages;page++){
+    const uint8_t* bytes=buffer+(uint16_t)page*128;
+    const uint32_t hash=crc32bytes(bytes,128);
+    if(oledFrameValid&&hash==oledPageHashes[page])continue;
     Wire.beginTransmission(oledI2CAddress);
-    Wire.write((uint8_t)0x40); // display data stream
-    for(uint8_t i=0;i<16;i++)Wire.write(buffer[offset+i]);
-    if(Wire.endTransmission()!=0){oledTransferErrors++;oledFrameValid=false;if(++oledFailures>=3){oledOK=false;statusCacheDirty=true;}return false;}
+    Wire.write((uint8_t)0x00);Wire.write((uint8_t)0x21);Wire.write((uint8_t)0);Wire.write((uint8_t)127);
+    Wire.write((uint8_t)0x22);Wire.write(page);Wire.write(page);
+    if(Wire.endTransmission()!=0)return oledTransferFailed();
+    for(uint8_t offset=0;offset<128;offset+=16){
+      Wire.beginTransmission(oledI2CAddress);Wire.write((uint8_t)0x40);
+      for(uint8_t i=0;i<16;i++)Wire.write(bytes[offset+i]);
+      if(Wire.endTransmission()!=0)return oledTransferFailed();
+    }
+    oledPageHashes[page]=hash;
   }
-  oledFrameHash=hash;oledFrameValid=true;oledFailures=0;return true;
+  oledFrameValid=true;oledFailures=0;return true;
 }
 
 void wakeOLED(){
