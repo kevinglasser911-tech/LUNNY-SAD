@@ -211,6 +211,8 @@ uint32_t sensorRetryAt=0;uint8_t sensorRetryIndex=0,seenSensors=0,oledFailures=0
 uint32_t oledFrameHash=0;bool oledFrameValid=false;
 uint32_t lastRelayChange[2]={0,0};
 struct EventRecord {uint32_t up,epoch;uint8_t code;};
+struct HistorySample {uint32_t up;uint16_t lux10,pressure;int16_t temp10;uint8_t humidity,mask;};
+HistorySample history[48];uint8_t historyHead=0,historyCount=0;uint32_t lastHistoryAt=0;
 EventRecord events[24];uint8_t eventHead=0,eventCount=0,lastEventMask=0;bool eventMaskReady=false;
 
 float doseRemainder[MAX_PLANTS]={0};
@@ -893,6 +895,8 @@ void flushPendingWebSettings(){
   if(lightPauseSavePending){lightPause.magic=LIGHT_PAUSE_MAGIC;EEPROM.put(lightPauseOffset(),lightPause);lightPauseSavePending=false;dirty=true;}
   if(clockSavePending){clockCfg.magic=CLOCK_SETTINGS_MAGIC;EEPROM.put(clockSettingsOffset(),clockCfg);clockSavePending=false;dirty=true;}
   if(lightEstimateSavePending){lightEstimate.magic=LIGHT_ESTIMATE_MAGIC;EEPROM.put(lightEstimateOffset(),lightEstimate);lightEstimateSavePending=false;dirty=true;}
+  if(oledSettingsDirty){oledCfg.magic=OLED_SETTINGS_MAGIC;EEPROM.put(sizeof(Config),oledCfg);oledSettingsDirty=false;dirty=true;}
+  if(oledAdvancedDirty){oledAdv.magic=OLED_ADV_MAGIC;EEPROM.put(oledAdvancedOffset(),oledAdv);oledAdvancedDirty=false;dirty=true;}
   if(dirty)commitSettings();
 }
 
@@ -966,8 +970,27 @@ void eventsApi(){
   for(uint8_t i=0;i<eventCount;i++){const EventRecord& e=events[(eventHead+23-i)%24];char row[64];snprintf(row,sizeof(row),"%s[%u,%lu,%lu]",i?",":"",(unsigned)e.code,(unsigned long)e.up,(unsigned long)e.epoch);j+=row;}
   j+="]";server.send(200,"application/json; charset=utf-8",j);
 }
+void historyTick(){
+  if(!setupFinished||otaBusy)return;
+  if(historyCount&&uptimeSeconds-lastHistoryAt<1800UL)return;
+  lastHistoryAt=uptimeSeconds;
+  HistorySample& h=history[historyHead];h.up=uptimeSeconds;h.mask=0;h.lux10=0;h.temp10=0;h.humidity=0;h.pressure=0;
+  if(sensorOK&&luxValid){h.mask|=1;h.lux10=(uint16_t)(luxNow/10.0f+0.5f);}
+  if(ahtOK&&ahtDataValid){h.mask|=6;h.temp10=(int16_t)lroundf(airTempC*10);h.humidity=(uint8_t)lroundf(airHumidity);}
+  if(bmpOK&&bmpDataValid){h.mask|=8;h.pressure=(uint16_t)lroundf(pressureHpa);}
+  historyHead=(historyHead+1)%48;if(historyCount<48)historyCount++;
+}
+void historyApi(){
+  if(!authorizeWeb())return;
+  String j;if(!j.reserve(2400)){errorApi(503,"Недостаточно памяти");return;}j="[";
+  for(uint8_t i=0;i<historyCount;i++){
+    const HistorySample& h=history[(historyHead+48-historyCount+i)%48];char row[80];
+    snprintf(row,sizeof(row),"%s[%lu,%u,%d,%u,%u,%u]",i?",":"",(unsigned long)h.up,(unsigned)h.lux10,(int)h.temp10,(unsigned)h.humidity,(unsigned)h.pressure,(unsigned)h.mask);j+=row;
+  }j+="]";server.send(200,"application/json; charset=utf-8",j);
+}
 void setupApi(){
  setupRoutes();
+ server.on("/api/history",HTTP_GET,historyApi);
  server.on("/api/events",HTTP_GET,eventsApi);
  server.on("/api/backup",HTTP_GET,backupExport);server.on("/api/backup",HTTP_POST,backupImport);
  server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Cache-Control","no-store");sendHtmlPage(1);return;}if(!authorizeWeb())return;sendHtmlPage(0);});
@@ -1174,11 +1197,6 @@ void loop(){
   if(now-statusCacheAt>=STATUS_CACHE_INTERVAL_MS)statusCacheRebuild();
   if(panelSettingsDirty && now-panelSettingsChangedAt>=2000UL)savePanelSettings();
   // Apply queued OLED commands only in the Arduino loop task (CONT context).
-  if(oledSettingsDirty||oledAdvancedDirty){
-    if(oledSettingsDirty){oledCfg.magic=OLED_SETTINGS_MAGIC;EEPROM.put(sizeof(Config),oledCfg);}
-    if(oledAdvancedDirty){oledAdv.magic=OLED_ADV_MAGIC;EEPROM.put(oledAdvancedOffset(),oledAdv);}
-    commitSettings();oledSettingsDirty=false;oledAdvancedDirty=false;
-  }
   if(oledReinitPending){oledReinitPending=false;initOLED();statusCacheDirty=true;}
   if(oledWakePending){
     oledWakePending=false;
@@ -1223,7 +1241,7 @@ void loop(){
   // Update the selected OLED page while awake; sleep and rotation are handled above.
   // A 2-second refresh is sufficient for minute-resolution time/IP/countdown.
   if(now-oledAt>=2000UL){oledAt=now;updateOLED();}
-  networkTick();checkNtp();eventTick();
+  networkTick();checkNtp();eventTick();historyTick();
   if(statusCacheDirty){statusCacheDirty=false;statusCacheRebuild();}
   yield();
 }

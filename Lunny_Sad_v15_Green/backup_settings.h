@@ -4,7 +4,7 @@
 struct BackupV1 {
   uint32_t magic;uint16_t size;uint8_t plantCount;uint8_t reserved;
   char timezone[48];Plant plants[MAX_PLANTS];ChannelConfig channels[2];
-  OledSettings oled;OledAdvancedSettings advanced;WeeklySettings week;
+  OledSettings oledSettings;OledAdvancedSettings advanced;WeeklySettings week;
   LightEstimateSettings estimate;uint16_t luxOn[2],luxOff[2],maxMinutes[2];uint8_t clockMode;
   uint32_t crc;
 };
@@ -15,7 +15,7 @@ void backupExport(){
   memset(b,0,sizeof(*b));b->magic=BACKUP_MAGIC;b->size=sizeof(*b);b->plantCount=cfg.plantCount;
   memcpy(b->timezone,cfg.timezone,sizeof(b->timezone));
   for(uint8_t i=0;i<cfg.plantCount;i++){b->plants[i]=cfg.plants[i];b->plants[i].doseLuxHours=0;}
-  memcpy(b->channels,cfg.channels,sizeof(b->channels));b->oled=oledCfg;b->advanced=oledAdv;b->week=weekCfg;b->estimate=lightEstimate;b->clockMode=clockCfg.mode;
+  memcpy(b->channels,cfg.channels,sizeof(b->channels));b->oledSettings=oledCfg;b->advanced=oledAdv;b->week=weekCfg;b->estimate=lightEstimate;b->clockMode=clockCfg.mode;
   memcpy(b->luxOn,smartCfg.luxOn,sizeof(b->luxOn));memcpy(b->luxOff,smartCfg.luxOff,sizeof(b->luxOff));memcpy(b->maxMinutes,smartCfg.maxMinutes,sizeof(b->maxMinutes));
   b->crc=crc32bytes((const uint8_t*)b,offsetof(BackupV1,crc));
   server.sendHeader("Cache-Control","no-store");server.setContentLength(sizeof(*b)*2);server.send(200,"text/plain","");
@@ -28,7 +28,7 @@ bool validBackup(const BackupV1& b){
   if(b.magic!=BACKUP_MAGIC||b.size!=sizeof(b)||b.plantCount>MAX_PLANTS||b.crc!=crc32bytes((const uint8_t*)&b,offsetof(BackupV1,crc))||!memchr(b.timezone,0,sizeof(b.timezone))||strlen(b.timezone)<3||b.clockMode>3)return false;
   for(uint8_t i=0;i<b.plantCount;i++){const Plant& p=b.plants[i];if(!p.id||p.id==65535||!memchr(p.name,0,sizeof(p.name))||!p.name[0]||p.active>1||p.channel<1||p.channel>2||p.goalLuxHours<1000||p.goalLuxHours>2000000||!isfinite(p.factor)||p.factor<.2f||p.factor>5)return false;for(uint8_t j=0;j<i;j++)if(p.id==b.plants[j].id)return false;}
   for(uint8_t i=0;i<2;i++){const ChannelConfig& c=b.channels[i];if(c.mode>1||c.startHour>23||c.endHour>23||c.startMinute>59||c.endMinute>59||b.week.days[i]>127||b.luxOn[i]<50||b.luxOn[i]>30000||b.luxOff[i]<=b.luxOn[i]||b.luxOff[i]>40000||b.maxMinutes[i]>1440||b.estimate.lampLux[i]>30000)return false;}
-  const OledSettings& o=b.oled;const OledAdvancedSettings& a=b.advanced;
+  const OledSettings& o=b.oledSettings;const OledAdvancedSettings& a=b.advanced;
   return o.magic==OLED_SETTINGS_MAGIC&&o.showCountdown<=1&&o.splash<=1&&o.brightness&&((o.reserved&3)<=2)&&(((o.reserved>>2)&3)<=2)&&!(o.reserved&128)&&a.magic==OLED_ADV_MAGIC&&a.pageMode<=3&&a.rotateSeconds>=4&&a.rotateSeconds<=30&&a.sleepMinutes<=120&&a.nightEnabled<=1&&a.nightBrightness&&a.nightStart<=23&&a.nightEnd<=23&&b.week.magic==WEEKLY_SETTINGS_MAGIC&&b.estimate.magic==LIGHT_ESTIMATE_MAGIC&&b.estimate.ambientPercent<=100;
 }
 void backupImport(){
@@ -41,7 +41,7 @@ void backupImport(){
   accountRelays();allOff();clearManualOverride(0);clearManualOverride(1);
   cfg.plantCount=b->plantCount;cfg.nextPlantId=1;memset(cfg.plants,0,sizeof(cfg.plants));memset(doseRemainder,0,sizeof(doseRemainder));
   for(uint8_t i=0;i<cfg.plantCount;i++){cfg.plants[i]=b->plants[i];cfg.plants[i].doseLuxHours=0;if(cfg.nextPlantId<=cfg.plants[i].id)cfg.nextPlantId=cfg.plants[i].id+1;}
-  memcpy(cfg.timezone,b->timezone,sizeof(cfg.timezone));memcpy(cfg.channels,b->channels,sizeof(cfg.channels));oledCfg=b->oled;oledAdv=b->advanced;weekCfg=b->week;lightEstimate=b->estimate;clockCfg.mode=b->clockMode;
+  memcpy(cfg.timezone,b->timezone,sizeof(cfg.timezone));memcpy(cfg.channels,b->channels,sizeof(cfg.channels));oledCfg=b->oledSettings;oledAdv=b->advanced;weekCfg=b->week;lightEstimate=b->estimate;clockCfg.mode=b->clockMode;
   memcpy(smartCfg.luxOn,b->luxOn,sizeof(smartCfg.luxOn));memcpy(smartCfg.luxOff,b->luxOff,sizeof(smartCfg.luxOff));memcpy(smartCfg.maxMinutes,b->maxMinutes,sizeof(smartCfg.maxMinutes));
   delete b;configureTime();clockModePending=true;oledReinitPending=true;oledSettingsDirty=true;oledAdvancedDirty=true;
   configSavePending=smartSavePending=weeklySavePending=clockSavePending=lightEstimateSavePending=true;automationPending=true;statusCacheDirty=true;luxDemand[0]=luxDemand[1]=false;
