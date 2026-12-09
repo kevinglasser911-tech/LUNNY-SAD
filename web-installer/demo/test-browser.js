@@ -72,8 +72,13 @@ async function main(){
   await page.waitForFunction(()=>currentProject.channels===0&&!actionPending);
   assert.equal(await page.locator('.tab[data-page="plants"]').isVisible(),false);
   assert.equal(await page.locator('.tab[data-page="schedule"]').isVisible(),false);
-  assert.equal(await page.locator('[data-setting="admin"]').isVisible(),true);
   await layout('administrator weather');
+  // On mobile the settings menu is intentionally hidden while a panel is open.
+  await page.evaluate(()=>location.hash='#settings');
+  await page.locator('[data-setting="admin"]').waitFor({state:'visible'});
+  await page.locator('[data-setting="admin"]').click();
+  await page.locator('#setting-admin').waitFor({state:'visible'});
+  assert.equal(await page.locator('#projectTitle').inputValue(),'Метеостанция');
   await page.evaluate(()=>location.hash='#home');
   await page.locator('#home.active').waitFor();
   assert.equal(await page.locator('.lamp-card').first().isVisible(),false);
