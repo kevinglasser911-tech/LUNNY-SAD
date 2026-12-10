@@ -9,6 +9,8 @@ on:
       - 'tools/**'
       - 'tests/**'
       - 'web-installer/**'
+      - 'custom_components/**'
+      - 'hacs.json'
   pull_request:
     paths:
       - 'Lunny_Sad_v15_Green/**'
@@ -16,6 +18,8 @@ on:
       - 'tools/**'
       - 'tests/**'
       - 'web-installer/**'
+      - 'custom_components/**'
+      - 'hacs.json'
   workflow_dispatch:
 
 permissions:
@@ -27,6 +31,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Home Assistant package
+        run: |
+          python3 -m compileall -q custom_components/lunny_sad
+          python3 -m json.tool custom_components/lunny_sad/manifest.json >/dev/null
+          python3 -m json.tool hacs.json >/dev/null
       - name: AHT sensor timeout and data regression tests
         run: g++ -std=c++11 -Wall -Wextra -Werror tests/test_aht_safe.cpp -o /tmp/test_aht_safe && /tmp/test_aht_safe
       - uses: arduino/setup-arduino-cli@v2
