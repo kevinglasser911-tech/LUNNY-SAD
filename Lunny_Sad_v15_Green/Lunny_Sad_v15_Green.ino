@@ -12,7 +12,7 @@
 #include "setup_page.h"
 #include <Wire.h>
 #include <BH1750.h>
-#include <Adafruit_AHTX0.h>
+#include "aht_safe.h"
 #include <Adafruit_BMP280.h>
 #include <RTClib.h>
 #include <Adafruit_GFX.h>
@@ -75,8 +75,8 @@ const uint8_t RELAY_ON = HIGH, RELAY_OFF = LOW;
 
 ESP8266WebServer server(80);
 BH1750 lightMeter;
-Adafruit_AHTX0 aht20;
 Adafruit_BMP280 bmp280;
+uint8_t bmpAddress=0;
 RTC_DS3231 rtc;
 Adafruit_SSD1306 *oledDevice=nullptr;
 #define oled (*oledDevice)
@@ -292,7 +292,9 @@ bool lightPauseSavePending=false,clockSavePending=false,lightEstimateSavePending
 uint32_t dateKey(const DateTime& d){return (uint32_t)d.year()*10000UL+(uint32_t)d.month()*100UL+d.day();}
 uint32_t crc32bytes(const uint8_t* p,size_t n){uint32_t c=0xFFFFFFFFUL;for(size_t i=0;i<n;i++){c^=p[i];for(uint8_t b=0;b<8;b++)c=(c>>1)^((c&1)?0xEDB88320UL:0);}return ~c;}
 uint32_t calcConfigCrc(){return crc32bytes((const uint8_t*)&cfg,offsetof(Config,crc));}
-bool commitSettings(){bool ok=EEPROM.commit();if(ok)eepromCommits++;return ok;}
+bool eepromRetryPending=false;
+uint32_t eepromRetryAt=0;
+bool commitSettings(){bool ok=EEPROM.commit();if(ok){eepromCommits++;eepromRetryPending=false;}return ok;}
 void persist(){cfg.magic=CFG_MAGIC;cfg.version=CFG_VERSION;cfg.crc=calcConfigCrc();if(handlingHttp){configSavePending=true;saveAt=millis();return;}EEPROM.put(0,cfg);commitSettings();saveAt=millis();}
 void defaults(){
   memset(&cfg,0,sizeof(cfg));cfg.magic=CFG_MAGIC;cfg.version=CFG_VERSION;
@@ -1048,6 +1050,8 @@ bool parseTime(const String&s,uint8_t&h,uint8_t&m){
   return h<24&&m<60;
 }
 void flushPendingWebSettings(){
+  // Avoid EEPROM flash writes while the firmware updater owns flash.
+  if(otaBusy)return;
   bool dirty=false;
   if(configSavePending){cfg.magic=CFG_MAGIC;cfg.version=CFG_VERSION;cfg.crc=calcConfigCrc();EEPROM.put(0,cfg);configSavePending=false;dirty=true;}
   if(smartSavePending){smartCfg.magic=SMART_SETTINGS_MAGIC;EEPROM.put(smartSettingsOffset(),smartCfg);smartSavePending=false;dirty=true;}
@@ -1061,7 +1065,10 @@ void flushPendingWebSettings(){
   if(prefsSavePending){userPrefs.magic=USER_PREFS_MAGIC;userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));EEPROM.put(userPrefsOffset(),userPrefs);prefsSavePending=false;dirty=true;}
   if(oledSettingsDirty){oledCfg.magic=OLED_SETTINGS_MAGIC;EEPROM.put(sizeof(Config),oledCfg);oledSettingsDirty=false;dirty=true;}
   if(oledAdvancedDirty){oledAdv.magic=OLED_ADV_MAGIC;EEPROM.put(oledAdvancedOffset(),oledAdv);oledAdvancedDirty=false;dirty=true;}
-  if(dirty)commitSettings();
+  // ESP8266 EEPROM keeps its RAM buffer dirty when commit fails. Retry at a bounded rate.
+  if(dirty||(eepromRetryPending&&(uint32_t)(millis()-eepromRetryAt)>=5000UL)){
+    if(!commitSettings()){eepromRetryPending=true;eepromRetryAt=millis();Serial.println(F("EEPROM commit failed; retry scheduled"));}
+  }
 }
 
 extern const char WEB[] PROGMEM;
@@ -1436,6 +1443,13 @@ server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())ret
 }
 
 
+bool probeI2C(uint8_t address){Wire.beginTransmission(address);return Wire.endTransmission()==0;}
+bool beginBmpSafe(){
+  bmpAddress=0;
+  if(probeI2C(0x76)&&bmp280.begin(0x76)){bmpAddress=0x76;return true;}
+  if(probeI2C(0x77)&&bmp280.begin(0x77)){bmpAddress=0x77;return true;}
+  return false;
+}
 void setup(){
   Serial.begin(115200);
   digitalWrite(RELAY1_PIN,RELAY_OFF);digitalWrite(RELAY2_PIN,RELAY_OFF);pinMode(RELAY1_PIN,OUTPUT);pinMode(RELAY2_PIN,OUTPUT);allOff();
@@ -1450,9 +1464,8 @@ void setup(){
   if(oledOK){oled.ssd1306_command(SSD1306_SETCONTRAST);oled.ssd1306_command(oledCfg.brightness);oledLastActivity=millis();}
   // Probe I2C addresses before slower driver initialization on a bare board.
   Wire.beginTransmission(0x23);sensorOK=Wire.endTransmission()==0 && lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
-  Wire.beginTransmission(0x38);ahtOK=Wire.endTransmission()==0 && aht20.begin(&Wire);
-  Wire.beginTransmission(0x76);bmpOK=Wire.endTransmission()==0 && bmp280.begin(0x76);
-  if(!bmpOK){Wire.beginTransmission(0x77);bmpOK=Wire.endTransmission()==0 && bmp280.begin(0x77);}
+  ahtOK=probeI2C(0x38)&&lunnyAhtBegin(Wire);
+  bmpOK=beginBmpSafe();
   climateValid=false;climateAt=0;
   Wire.beginTransmission(0x68);rtcOK=Wire.endTransmission()==0 && rtc.begin();
   if(rtcOK){
@@ -1477,14 +1490,13 @@ void setup(){
   oledRedrawPending=true;
   Serial.println();Serial.println(F("Lunny Sad v19.0.3 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
-bool probeI2C(uint8_t address){Wire.beginTransmission(address);return Wire.endTransmission()==0;}
 void recoverSensors(uint32_t now){
   if(otaBusy||now-sensorRetryAt<5000UL)return;
   sensorRetryAt=now;
   switch(sensorRetryIndex++%5){
     case 0: if(sensorOK&&!probeI2C(0x23)){sensorOK=false;luxValid=false;}if(!sensorOK&&probeI2C(0x23)){sensorOK=lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);luxValid=false;}if(sensorOK)seenSensors|=1;break;
-    case 1: if(ahtOK&&!probeI2C(0x38)){ahtOK=false;ahtDataValid=false;}if(!ahtOK&&probeI2C(0x38))ahtOK=aht20.begin(&Wire);if(ahtOK)seenSensors|=2;break;
-    case 2: if(bmpOK&&!probeI2C(0x76)&&!probeI2C(0x77)){bmpOK=false;bmpDataValid=false;}if(!bmpOK){if(probeI2C(0x76))bmpOK=bmp280.begin(0x76);if(!bmpOK&&probeI2C(0x77))bmpOK=bmp280.begin(0x77);}if(bmpOK)seenSensors|=4;break;
+    case 1: if(ahtOK&&!probeI2C(0x38)){ahtOK=false;ahtDataValid=false;}if(!ahtOK&&probeI2C(0x38))ahtOK=lunnyAhtBegin(Wire);if(ahtOK)seenSensors|=2;break;
+    case 2: if(bmpOK&&(!bmpAddress||!probeI2C(bmpAddress))){bmpOK=false;bmpDataValid=false;}if(!bmpOK)bmpOK=beginBmpSafe();if(bmpOK)seenSensors|=4;break;
     case 3: if(rtcOK&&!probeI2C(0x68)){rtcOK=false;rtcTimeValid=false;rtcCacheAt=0;}if(!rtcOK&&probeI2C(0x68)){rtcOK=rtc.begin();rtcCacheAt=0;}if(rtcOK)seenSensors|=8;break;
     case 4: if(!oledOK&&oledSizeChoice()!=2)initOLED();if(oledOK)seenSensors|=16;break;
   }
@@ -1548,12 +1560,14 @@ void loop(){
       else {luxValid=false;sensorReadErrors++;}
     }else {luxValid=false;}
     if((ahtOK||bmpOK) && (!climateAt || now-climateAt>=2000UL)){
-      climateAt=now;bool ahtReadOK=false,bmpReadOK=false;
-      if(ahtOK&&!probeI2C(0x38)){ahtOK=false;ahtDataValid=false;}if(ahtOK){ahtDataValid=false;sensors_event_t humidityEvent,tempEvent;aht20.getEvent(&humidityEvent,&tempEvent);
-        if(isfinite(tempEvent.temperature)&&tempEvent.temperature>-40&&tempEvent.temperature<85&&isfinite(humidityEvent.relative_humidity)&&humidityEvent.relative_humidity>=0&&humidityEvent.relative_humidity<=100){airTempC=constrain(tempEvent.temperature+userPrefs.temp10/10.0f,-40.0f,85.0f);airHumidity=constrain(humidityEvent.relative_humidity+userPrefs.humidity10/10.0f,0.0f,100.0f);ahtReadOK=true;ahtDataValid=true;}}
-      if(bmpOK&&!probeI2C(0x76)&&!probeI2C(0x77)){bmpOK=false;bmpDataValid=false;}if(bmpOK){bmpDataValid=false;float t=bmp280.readTemperature();float pressure=bmp280.readPressure()/100.0f;
-        if(isfinite(t)&&t>-40&&t<85&&isfinite(pressure)&&pressure>=300&&pressure<=1100){pressureHpa=constrain(pressure+userPrefs.pressure10/10.0f,300.0f,1100.0f);bmpReadOK=true;bmpDataValid=true;}}
-      climateValid=(ahtOK?ahtReadOK:true)&&(bmpOK?bmpReadOK:true);
+      climateAt=now;
+      if(ahtOK){
+        ahtDataValid=false;float t,h;
+        if(!lunnyAhtRead(Wire,t,h))ahtOK=false;
+        else if(isfinite(t)&&t>-40&&t<85&&isfinite(h)&&h>=0&&h<=100){airTempC=constrain(t+userPrefs.temp10/10.0f,-40.0f,85.0f);airHumidity=constrain(h+userPrefs.humidity10/10.0f,0.0f,100.0f);ahtDataValid=true;}
+      }
+      if(bmpOK&&(!bmpAddress||!probeI2C(bmpAddress))){bmpOK=false;bmpDataValid=false;}if(bmpOK){bmpDataValid=false;float t=bmp280.readTemperature();float pressure=bmp280.readPressure()/100.0f;
+        if(isfinite(t)&&t>-40&&t<85&&isfinite(pressure)&&pressure>=300&&pressure<=1100){pressureHpa=constrain(pressure+userPrefs.pressure10/10.0f,300.0f,1100.0f);bmpDataValid=true;}}
     }
   }
   // A frozen/unresponsive sensor must not leave its last value trusted forever.
@@ -1563,6 +1577,7 @@ void loop(){
   updateDose();if(now-automationAt>=AUTOMATION_INTERVAL_MS){automationAt=now;automation();}
   if(!lastDosePersistAt)lastDosePersistAt=now;if(now-lastDosePersistAt>=900000UL){lastDosePersistAt=now;configSavePending=true;smartSavePending=true;}
   recoverSensors(now);
+  climateValid=(ahtOK||bmpOK)&&(!ahtOK||ahtDataValid)&&(!bmpOK||bmpDataValid);
   // Update the selected OLED page while awake; sleep and rotation are handled above.
   // A 2-second refresh is sufficient for minute-resolution time/IP/countdown.
   if(now-oledAt>=(oledVisiblePage()==0?1000UL:2000UL)){oledAt=now;updateOLED();}
