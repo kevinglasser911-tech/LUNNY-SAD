@@ -21,9 +21,7 @@ class LunnySwitch(LunnyEntity, SwitchEntity):
         return self.coordinator.data.get(f"r{self.n}") is True
 
     async def async_turn_on(self, **kwargs):
-        await self.coordinator.api.relay(self.n, "ON")
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_relay(self.n, "ON")
 
     async def async_turn_off(self, **kwargs):
-        await self.coordinator.api.relay(self.n, "OFF")
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_relay(self.n, "OFF")

@@ -17,5 +17,4 @@ class LunnyAuto(LunnyEntity, ButtonEntity):
         return super().available and self.coordinator.data.get(f"enabled{self.n}") is True
 
     async def async_press(self):
-        await self.coordinator.api.relay(self.n, "AUTO")
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_relay(self.n, "AUTO")
