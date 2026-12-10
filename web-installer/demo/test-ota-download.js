@@ -1,0 +1,24 @@
+'use strict';
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const source=fs.readFileSync(process.argv[2],'utf8');
+const start=source.indexOf('function versionParts('),end=source.indexOf("$('upload').onclick=",start);
+assert.ok(start>=0&&end>start,'OTA script exists');
+const fragment=source.slice(start,end);
+const base='https://kevinglasser911-tech.github.io/LUNNY-SAD/';
+const nodes={check:{},release:{},releaseBin:{style:{},removeAttribute(k){delete this[k]}}};
+let data;
+const manifest=v=>({version:v,builds:[{chipFamily:'ESP8266',parts:[{path:'firmware/lunny-sad-esp8266.bin',offset:0}]}]});
+const load=new Function('$','fetch','AbortController','setTimeout','clearTimeout','controls','currentVersion',fragment+';return {versionedBin,compareVersion}');
+const api=load(id=>nodes[id],async url=>{assert.equal(url,base+'manifest.json');return {ok:true,json:async()=>data}},AbortController,setTimeout,clearTimeout,()=>{},'19.0.2 beta');
+async function main(){
+ assert.equal(api.versionedBin('19.0.3 beta'),'lunny-sad-esp8266-v19.0.3-beta.bin');
+ assert.equal(api.versionedBin('20.0'),'lunny-sad-esp8266-v20.0.bin');
+ assert.equal(api.versionedBin('../bad'),null);
+ for(const [version,name] of [['19.0.3 beta','lunny-sad-esp8266-v19.0.3-beta.bin'],['20.0','lunny-sad-esp8266-v20.0.bin']]){
+  data=manifest(version);await nodes.check.onclick();assert.equal(nodes.releaseBin.href,base+'firmware/'+name);assert.equal(nodes.releaseBin.download,name);assert.equal(nodes.releaseBin.hidden,false);
+ }
+ data=manifest('19.0.2 beta');await nodes.check.onclick();assert.equal(nodes.releaseBin.hidden,true);assert.equal(nodes.releaseBin.href,undefined);
+ data=manifest('20.0');data.builds[0].parts[0].path='bad.bin';await nodes.check.onclick();assert.equal(nodes.releaseBin.hidden,true);
+ console.log('OTA download names: beta, stable, manifest validation and current version passed.');
+}
+main().catch(e=>{console.error(e);process.exitCode=1});
