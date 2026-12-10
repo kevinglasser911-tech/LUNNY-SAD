@@ -795,23 +795,13 @@ void wakeOLED(){
 }
 #include "oled_ru.h"
 void renderOledSplash(){
-  oled.clearDisplay();bool big=oledHeight==64;
-  int16_t cx=big?64:15,cy=big?14:15;
-  oled.fillCircle(cx,cy,11,SSD1306_WHITE);
-  oled.fillCircle(cx+5,cy-4,10,SSD1306_BLACK);
-  oled.drawLine(cx-3,cy+7,cx+3,cy+1,SSD1306_WHITE);
-  oled.drawLine(cx-3,cy+7,cx-3,cy+2,SSD1306_WHITE);
-  oled.drawPixel(cx+12,cy-9,SSD1306_WHITE);oled.drawPixel(cx+13,cy-11,SSD1306_WHITE);
-  if(big){
-    oled.drawFastHLine(8,29,112,SSD1306_WHITE);
-    oledRu(4,34,1,project.title[0]?project.title:"ЛУННЫЙ САД",124);
-    oledRu(4,46,1,"UNIVERSAL CONTROL",124);
-    oledRu(4,56,1,"V19.0.2");
-  }else{
-    oledRu(31,4,1,project.title[0]?project.title:"ЛУННЫЙ САД");
-    oledRu(31,15,1,"CONTROL");
-    oledRu(31,24,1,"V19.0.2");
-  }
+  oled.clearDisplay();
+  oled.drawRoundRect(1,1,126,oledHeight-2,4,SSD1306_WHITE);
+  const char* title=project.title[0]?project.title:"ЛУННЫЙ САД";
+  uint8_t chars=0;for(const char* p=title;*p;p++)if(((uint8_t)*p&0xC0)!=0x80)chars++;
+  uint8_t scale=chars<=10?2:1;
+  int16_t x=scale==2&&!project.title[0]?4:max(4,(128-(int16_t)min((uint8_t)(scale==2?10:20),chars)*6*scale)/2);
+  oledRu(x,(oledHeight-7*scale)/2,scale,title,124);
   flushOledNoYield();
 }
 void drawOledSplash(){
@@ -865,9 +855,7 @@ void updateOLED(){
     uint8_t y=big?14:0;
     if(big){oledRu(0,0,1,project.title[0]?project.title:"ЛУННЫЙ САД",95);oledRu(98,0,1,stationReady()?"WI-FI":"ЛОК");oled.drawFastHLine(0,10,128,SSD1306_WHITE);}
     if(clockValid)snprintf(b,sizeof(b),"%02u%c%02u",cachedRtcNow.hour(),cachedRtcNow.second()%2?' ':':',cachedRtcNow.minute());else strcpy(b,"--:--");
-    oledRu(0,y,2,b,60);
-    if(clockValid)snprintf(b,sizeof(b),"%02u",cachedRtcNow.second());else strcpy(b,"--");
-    oledRu(62,y+7,1,b,76);
+    oledRu(4,y,2,b,64);
     if(channelEnabled(0))oledRu(80,y,1,relayState[0]?"1 ВКЛ":"1 ВЫКЛ");
     if(channelEnabled(1))oledRu(80,y+8,1,relayState[1]?"2 ВКЛ":"2 ВЫКЛ");
     if(big){
@@ -1487,7 +1475,7 @@ void setup(){
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v19.0.2 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v19.0.3 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 bool probeI2C(uint8_t address){Wire.beginTransmission(address);return Wire.endTransmission()==0;}
 void recoverSensors(uint32_t now){
