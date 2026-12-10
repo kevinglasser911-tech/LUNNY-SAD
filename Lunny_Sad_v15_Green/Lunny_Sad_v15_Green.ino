@@ -721,6 +721,13 @@ void loadEvening(){
     if(c.mode==0&&a<=evening.latest&&b>evening.latest){c.mode=2;configSavePending=true;}}
 }
 size_t projectOffset(){return eveningOffset()+sizeof(EveningSettings);}
+struct HaSettings{uint32_t magic;uint8_t enabled;char key[33];uint32_t crc;};
+HaSettings haSettings={};bool haSavePending=false,haSeen=false;uint32_t haLastSeen=0;
+const uint32_t HA_MAGIC=0x48413131UL;
+size_t haOffset(){return projectOffset()+sizeof(ProjectProfile);}
+bool validHaKey(const char* key){if(key[32]!=0)return false;for(uint8_t i=0;i<32;i++)if(!((key[i]>='0'&&key[i]<='9')||(key[i]>='a'&&key[i]<='f')))return false;return true;}
+void loadHa(){HaSettings x;EEPROM.get(haOffset(),x);if(!freshConfig&&x.magic==HA_MAGIC&&x.enabled<=1&&validHaKey(x.key)&&x.crc==crc32bytes((const uint8_t*)&x,offsetof(HaSettings,crc)))haSettings=x;}
+
 bool projectTextValid(const char* v,size_t n){const char* end=(const char*)memchr(v,0,n);if(!end)return false;for(const char* p=v;p<end;p++)if((uint8_t)*p<32)return false;return true;}
 bool validProject(const ProjectProfile& p){
   if(p.magic!=PROJECT_MAGIC||p.hidden>255||p.channels>3||p.plants>1||p.icon>11||p.channelIcons[0]>11||p.channelIcons[1]>11||p.wide>15||p.crc!=crc32bytes((const uint8_t*)&p,offsetof(ProjectProfile,crc)))return false;
@@ -732,7 +739,7 @@ bool validUserPrefs(const UserPrefs& p){return p.magic==USER_PREFS_MAGIC&&p.crc=
 void loadUserPrefs(){UserPrefs p;EEPROM.get(userPrefsOffset(),p);if(validUserPrefs(p))userPrefs=p;else{userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));prefsSavePending=true;}}
 
 
-static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)+sizeof(SpillSettings)+sizeof(EveningSettings)+sizeof(ProjectProfile)<=EEPROM_BYTES,"EEPROM settings overflow");
+static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)+sizeof(SpillSettings)+sizeof(EveningSettings)+sizeof(ProjectProfile)+sizeof(HaSettings)<=EEPROM_BYTES,"EEPROM settings overflow");
 void loadOledAdvancedSettings(){
   EEPROM.get(oledAdvancedOffset(),oledAdv);
   if(oledAdv.magic!=OLED_ADV_MAGIC||oledAdv.pageMode>3||oledAdv.rotateSeconds<4||oledAdv.rotateSeconds>30||oledAdv.sleepMinutes>120||oledAdv.nightEnabled>1||oledAdv.nightBrightness<1||oledAdv.nightStart>23||oledAdv.nightEnd>23){
@@ -1060,6 +1067,7 @@ void flushPendingWebSettings(){
   if(clockSavePending){clockCfg.magic=CLOCK_SETTINGS_MAGIC;EEPROM.put(clockSettingsOffset(),clockCfg);clockSavePending=false;dirty=true;}
   if(lightEstimateSavePending){lightEstimate.magic=LIGHT_ESTIMATE_MAGIC;EEPROM.put(lightEstimateOffset(),lightEstimate);lightEstimateSavePending=false;dirty=true;}
   if(projectSavePending){EEPROM.put(projectOffset(),project);projectSavePending=false;dirty=true;}
+  if(haSavePending){haSettings.magic=HA_MAGIC;haSettings.crc=crc32bytes((const uint8_t*)&haSettings,offsetof(HaSettings,crc));EEPROM.put(haOffset(),haSettings);haSavePending=false;dirty=true;}
   if(eveningSavePending){evening.crc=crc32bytes((const uint8_t*)&evening,offsetof(EveningSettings,crc));EEPROM.put(eveningOffset(),evening);eveningSavePending=false;dirty=true;}
   if(spillSavePending){spillCfg.crc=crc32bytes((const uint8_t*)&spillCfg,offsetof(SpillSettings,crc));EEPROM.put(spillOffset(),spillCfg);spillSavePending=false;dirty=true;}
   if(prefsSavePending){userPrefs.magic=USER_PREFS_MAGIC;userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));EEPROM.put(userPrefsOffset(),userPrefs);prefsSavePending=false;dirty=true;}
@@ -1276,8 +1284,41 @@ void historyApi(){
     snprintf(row,sizeof(row),"%s[%lu,%u,%d,%u,%u,%u]",i?",":"",(unsigned long)h.up,(unsigned)h.lux10,(int)h.temp10,(unsigned)h.humidity,(unsigned)h.pressure,(unsigned)h.mask);j+=row;
   }j+="]";server.send(200,"application/json; charset=utf-8",j);
 }
+void relayCommand(){statusCacheDirty=true;if(otaBusy||pendingReboot||factoryResetPending||networkTesting||networkRequested||offlineRequested){errorApi(409,"Контроллер занят");return;}int ch=server.arg("ch").toInt();if(ch<1||ch>2){errorApi(400,"Канал должен быть 1 или 2");return;}String action=server.arg("state");if(!channelEnabled(ch-1)&&action!="OFF"){errorApi(423,"Канал отключён администратором");return;}if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}accountRelays();if(action=="ON"&&relayCapReached(ch-1)){errorApi(409,"Суточный лимит достигнут");return;}long duration=0;if(server.hasArg("minutes")){String v=server.arg("minutes");duration=v.toInt();if(String(duration)!=v||duration<0||duration>120){errorApi(400,"Таймер 0–120 минут");return;}}setManualOverride(ch-1,action=="ON");manualTimerMs[ch-1]=0;if(action=="ON"&&duration){manualTimerAt[ch-1]=millis();manualTimerMs[ch-1]=(uint32_t)duration*60000UL;relayManualUntil[ch-1]=0;}setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(duration?"; по таймеру.":clockValid?"; до ближайшего события расписания.":"; без времени — до команды Авто."));}
+bool haAccess(){
+  if(!setupFinished||!stationReady()||!haSettings.enabled){errorApi(503,"Home Assistant disabled or network unavailable");return false;}
+  if(!validHaKey(haSettings.key)||server.header("X-Lunny-HA")!=haSettings.key){errorApi(403,"Invalid integration key");return false;}
+  return true;
+}
+void haConfig(){
+  if(!authorizeWeb())return;
+  if(server.method()==HTTP_POST){
+    if(otaBusy||pendingReboot||factoryResetPending){errorApi(409,"Контроллер занят");return;}
+    String enabled=server.arg("enabled"),key=server.arg("key");
+    if(enabled!="0"&&enabled!="1"){errorApi(400,"Неверное состояние");return;}
+    if(key.length()){if(key.length()!=32||!validHaKey(key.c_str())){errorApi(400,"Неверный ключ");return;}key.toCharArray(haSettings.key,sizeof(haSettings.key));}
+    if(enabled=="1"&&!validHaKey(haSettings.key)){errorApi(400,"Создайте ключ подключения");return;}
+    haSettings.enabled=enabled=="1";haSeen=false;haSavePending=true;statusCacheDirty=true;
+  }
+  char out[180];
+  snprintf(out,sizeof(out),"{\"enabled\":%s,\"key\":\"%s\",\"ready\":%s,\"seen\":%s,\"age\":%lu}",haSettings.enabled?"true":"false",validHaKey(haSettings.key)?haSettings.key:"",stationReady()?"true":"false",haSeen?"true":"false",(unsigned long)(haSeen?(millis()-haLastSeen)/1000UL:0));
+  server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
+}
+void haStatus(){
+  if(!haAccess())return;
+  if(otaBusy||pendingReboot||factoryResetPending){errorApi(503,"Controller busy");return;}
+  if(server.arg("test")!="1"){haSeen=true;haLastSeen=millis();}
+  char out[640];
+  int n=snprintf(out,sizeof(out),"{\"id\":\"%06lx\",\"api\":1,\"lux\":%.1f,\"luxValid\":%s,\"windowLux\":%.1f,\"windowValid\":%s,\"temperature\":%.1f,\"humidity\":%.1f,\"ahtValid\":%s,\"pressure\":%.1f,\"bmpValid\":%s,\"r1\":%s,\"r2\":%s,\"enabled1\":%s,\"enabled2\":%s,\"manual1\":%s,\"manual2\":%s,\"paused\":%s,\"used1\":%lu,\"used2\":%lu,\"rssi\":%d,\"heap\":%u,\"uptime\":%lu}",
+    (unsigned long)ESP.getChipId(),luxValid?luxNow:0.0f,sensorOK&&luxValid?"true":"false",windowLightValid&&luxValid?windowLight:0.0f,windowLightValid&&luxValid?"true":"false",ahtDataValid?airTempC:0.0f,ahtDataValid?airHumidity:0.0f,ahtOK&&ahtDataValid?"true":"false",bmpDataValid?pressureHpa:0.0f,bmpOK&&bmpDataValid?"true":"false",relayState[0]?"true":"false",relayState[1]?"true":"false",channelEnabled(0)?"true":"false",channelEnabled(1)?"true":"false",relayManual[0]?"true":"false",relayManual[1]?"true":"false",allLightsPaused?"true":"false",(unsigned long)(smartCfg.dailySeconds[0]/60UL),(unsigned long)(smartCfg.dailySeconds[1]/60UL),WiFi.RSSI(),(unsigned)ESP.getFreeHeap(),(unsigned long)uptimeSeconds);
+  if(n<0||n>=(int)sizeof(out)){errorApi(503,"Status overflow");return;}
+  server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
+}
+void haRelay(){if(!haAccess())return;if(lightTestActive()){errorApi(409,"Light test active");return;}relayCommand();}
 void setupApi(){
  setupRoutes();
+ server.on("/api/ha/config",HTTP_GET,haConfig);server.on("/api/ha/config",HTTP_POST,haConfig);
+ server.on("/api/ha/status",HTTP_GET,haStatus);server.on("/api/ha/relay",HTTP_POST,haRelay);
  server.on("/api/project",HTTP_GET,projectApi);server.on("/api/project",HTTP_POST,projectApi);
  server.on("/api/light-test",HTTP_GET,lightTestApi);server.on("/api/light-test",HTTP_POST,lightTestApi);
  server.on("/api/history",HTTP_GET,historyApi);
@@ -1410,7 +1451,7 @@ void setupApi(){
    server.send(200,"text/plain; charset=utf-8","Расписание и параметры досвета приняты вместе.");
  });
  server.on("/api/channel",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")){errorApi(400,"Проверьте канал и дни недели");return;}ChannelConfig&c=cfg.channels[ch-1];uint8_t sh,sm,eh,em;if(!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)){errorApi(400,"Неверное расписание");return;}if(c.mode==2&&((uint16_t)sh*60U+sm>evening.latest||(uint16_t)eh*60U+em<=evening.latest)){errorApi(400,"Интервал должен включать крайнее время досвета");return;}c.startHour=sh;c.startMinute=sm;c.endHour=eh;c.endMinute=em;weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Время и дни расписания сохранены.");});
-server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();if(ch<1||ch>2){errorApi(400,"Канал должен быть 1 или 2");return;}String action=server.arg("state");if(!channelEnabled(ch-1)&&action!="OFF"){errorApi(423,"Канал отключён администратором");return;}if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}accountRelays();if(action=="ON"&&relayCapReached(ch-1)){errorApi(409,"Суточный лимит достигнут");return;}long duration=0;if(server.hasArg("minutes")){String v=server.arg("minutes");duration=v.toInt();if(String(duration)!=v||duration<0||duration>120){errorApi(400,"Таймер 0–120 минут");return;}}setManualOverride(ch-1,action=="ON");manualTimerMs[ch-1]=0;if(action=="ON"&&duration){manualTimerAt[ch-1]=millis();manualTimerMs[ch-1]=(uint32_t)duration*60000UL;relayManualUntil[ch-1]=0;}setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(duration?"; по таймеру.":clockValid?"; до ближайшего события расписания.":"; без времени — до команды Авто."));});
+ server.on("/api/relay",HTTP_POST,[]{if(authorizeWeb())relayCommand();});
  server.on("/api/clockmode",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String v=server.arg("mode");if(v!="0"&&v!="1"&&v!="2"&&v!="3"){errorApi(400,"Выберите источник времени");return;}clockCfg.mode=v.toInt();saveClockSettings();clockModePending=true;server.send(200,"text/plain; charset=utf-8","Источник времени сохранён.");});
  server.on("/api/timezone",HTTP_POST,[]{statusCacheDirty=true;
   if(!authorizeWeb())return;
@@ -1480,7 +1521,7 @@ void setup(){
   loadClockSettings();
   loadLightEstimateSettings();
   loadOledAdvancedSettings();oledPage=0;oledPageAt=millis();
-  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();if(oledOK&&oledCfg.splash)drawOledSplash();configureTime();connectWiFi();
+  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();loadHa();if(oledOK&&oledCfg.splash)drawOledSplash();configureTime();connectWiFi();
   setupApi();
   refreshRtcCache();
   minFreeHeap=ESP.getFreeHeap();

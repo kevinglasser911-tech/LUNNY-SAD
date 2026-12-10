@@ -168,6 +168,7 @@ function create(options={}){
      }else throw Error('Команда');
      return JSON.stringify(m.test);
    }
+   case '/api/ha/config':{if(data){c.haEnabled=String(data.enabled)==='1';c.haKey=data.key||c.haKey||'';}return JSON.stringify({enabled:!!c.haEnabled,key:c.haKey||'',ready:true,seen:false,age:0})}
    case '/api/status':{const out=clone(c);if(new URLSearchParams(query).get('summary')==='1')delete out.plants;return JSON.stringify(out)}
    case '/api/events':return JSON.stringify(m.journal);
    case '/api/history':return JSON.stringify(m.history);
