@@ -18,6 +18,14 @@
   <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title"><img src="https://img.shields.io/badge/BIN-СКАЧАТЬ-4d7960?style=for-the-badge" alt="Скачать BIN"></a>
 </p>
 
+## Подключить Home Assistant
+
+[![Логотип Лунного сада](https://raw.githubusercontent.com/kevinglasser911-tech/LUNNY-SAD/main/custom_components/lunny_sad/brand/icon.png)](https://my.home-assistant.io/redirect/hacs_repository/?owner=kevinglasser911-tech&repository=LUNNY-SAD&category=integration)
+
+**[Открыть в HACS / Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=kevinglasser911-tech&repository=LUNNY-SAD&category=integration)** · [Добавить интеграцию](https://my.home-assistant.io/redirect/config_flow_start/?domain=lunny_sad) · [Пошаговое руководство](docs/HOME_ASSISTANT_RU.md)
+
+Если прямая ссылка не открывается, в HACS → три точки → Пользовательские репозитории вставьте `https://github.com/kevinglasser911-tech/LUNNY-SAD`, выберите «Интеграция», скачайте Lunny Sad и перезапустите Home Assistant. В новых версиях HA используйте Настройки → Marketplace → Добавить по ссылке.
+
 ## О проекте
 
 «Лунный сад» объединяет автоматическое управление освещением, наблюдение за микроклиматом и уход за растениями в одном локальном контроллере. Два независимых канала работают по расписанию, текущей освещённости или расчётной суточной норме света. Управление доступно с телефона и компьютера, а после настройки контроллер продолжает работать самостоятельно даже без интернета.
