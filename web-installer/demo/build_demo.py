@@ -52,7 +52,10 @@ replace('<p class="hint">Во время записи не отключайте 
 replace('accept=".lsb,text/plain"', 'accept=".json,application/json"')
 replace('Пароли Wi-Fi и суточные накопления не включаются.', 'Демо-файл JSON предназначен только для этой страницы и несовместим с резервными копиями физической платы.')
 replace('Заводской сброс удаляет Wi-Fi, растения и настройки. После сброса выполните первичную настройку заново.', 'В демоверсии сброс восстанавливает только виртуальные данные. Реальные устройства не затрагиваются.')
-replace('const req=(path,data)=>', 'const realReqRemoved=(path,data)=>')
+if 'const req=(path,data,extraHeaders={})=>' in html:
+    replace('const req=(path,data,extraHeaders={})=>', 'const realReqRemoved=(path,data,extraHeaders={})=>')
+else:
+    replace('const req=(path,data)=>', 'const realReqRemoved=(path,data)=>')
 # Remove the original transport entirely; even an unsupported path must never contact hardware.
 a=html.index('const realReqRemoved=')
 b=html.index('\n',a)
