@@ -797,9 +797,8 @@ void wakeOLED(){
 void renderOledSplash(){
   oled.clearDisplay();bool big=oledHeight==64;
   int16_t cx=big?64:15,cy=big?14:15;
-  oled.drawCircle(cx,cy,11,SSD1306_WHITE);
-  oled.fillCircle(cx+5,cy-4,9,SSD1306_WHITE);
-  oled.fillCircle(cx+5,cy-4,8,SSD1306_BLACK);
+  oled.fillCircle(cx,cy,11,SSD1306_WHITE);
+  oled.fillCircle(cx+5,cy-4,10,SSD1306_BLACK);
   oled.drawLine(cx-3,cy+7,cx+3,cy+1,SSD1306_WHITE);
   oled.drawLine(cx-3,cy+7,cx-3,cy+2,SSD1306_WHITE);
   oled.drawPixel(cx+12,cy-9,SSD1306_WHITE);oled.drawPixel(cx+13,cy-11,SSD1306_WHITE);
@@ -900,9 +899,9 @@ void updateOLED(){
         uint8_t yy=ahtDataValid||!oledSkipMissing()?50:28;oledRu(0,yy,2,b,72);oledRu(77,yy+7,1,"ГПА");
       }else if(!ahtDataValid)oledRu(0,23,1,"НЕТ ДАННЫХ");
     }else{
-      if(bmpDataValid||!oledSkipMissing()){if(bmpDataValid)snprintf(b,sizeof(b),"%.0f ГПА",(double)pressureHpa);else strcpy(b,"ДАВЛЕНИЕ --");oledRu(0,25,1,b);}
-      else if(!ahtDataValid)oledRu(0,9,1,"НЕТ ДАННЫХ");
       if(!ahtDataValid&&oledSkipMissing()&&bmpDataValid){oledRu(0,0,1,"ДАВЛЕНИЕ");snprintf(b,sizeof(b),"%.0f",(double)pressureHpa);oledRu(0,10,2,b,72);oledRu(77,17,1,"ГПА");}
+      else if(bmpDataValid||!oledSkipMissing()){if(bmpDataValid)snprintf(b,sizeof(b),"%.0f ГПА",(double)pressureHpa);else strcpy(b,"ДАВЛЕНИЕ --");oledRu(0,25,1,b);}
+      else if(!ahtDataValid)oledRu(0,9,1,"НЕТ ДАННЫХ");
     }
   }
   flushOledNoYield();
@@ -1179,7 +1178,7 @@ void oledViewApi(){
   }
   uint32_t elapsed=millis()-oledManualAt;
   uint32_t left=oledManualView&&elapsed<OLED_VIEW_MS?(OLED_VIEW_MS-elapsed+999)/1000:0;
-  char json[192];snprintf(json,sizeof(json),"{\"page\":%u,\"hold\":%lu,\"awake\":%s,\"splash\":%s,\"setup\":%s,\"second\":%u,\"time\":\"%02u:%02u:%02u\",\"valid\":%s}",(unsigned)oledVisiblePage(),(unsigned long)left,oledAwake?"true":"false",oledSplashActive()?"true":"false",oledSetupScreen()?"true":"false",(unsigned)cachedRtcNow.second(),(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second(),clockValid?"true":"false");
+  char json[256];snprintf(json,sizeof(json),"{\"ip\":\"%s\",\"sta\":%s,\"page\":%u,\"hold\":%lu,\"awake\":%s,\"splash\":%s,\"setup\":%s,\"second\":%u,\"time\":\"%02u:%02u:%02u\",\"valid\":%s}",currentIp().c_str(),stationReady()?"true":"false",(unsigned)oledVisiblePage(),(unsigned long)left,oledAwake?"true":"false",oledSplashActive()?"true":"false",oledSetupScreen()?"true":"false",(unsigned)cachedRtcNow.second(),(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second(),clockValid?"true":"false");
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",json);
 }
 

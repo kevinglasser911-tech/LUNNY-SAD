@@ -406,7 +406,7 @@ function updateOledPreview(){
  $('oledRotateSeconds').disabled=selected!==3||size===2;$('oledNightControls').hidden=!$('oledNightEnabled').checked||size===2;
  for(const id of ['oledNightStart','oledNightEnd','oledNightBrightness'])$(id).disabled=!$('oledNightEnabled').checked||size===2;
  $('oledPageStatus').textContent=(live?['Часы','Свет','Климат'][page]:['Часы и лампы','Освещённость','Микроклимат','Чередование'][selected])||'Часы';
- $('oledPreviewNote').textContent=oledDraft()?'Черновик · сохраните параметры для синхронизации':!state?.oled?'Локальный предпросмотр · OLED не подключён':!controllerConnected?'Нет связи · последние данные':!live?'Предпросмотр · синхронизация…':live.splash?'На OLED: заставка':!live.awake?'OLED спит · нажмите страницу для пробуждения':live.hold?'На OLED: '+['Часы','Свет','Климат'][page]+' · возврат через '+live.hold+' с':'На OLED: '+['Часы','Свет','Климат'][page]+' · по настройкам';
+ $('oledPreviewNote').textContent=oledDraft()?'Черновик · сохраните параметры для синхронизации':!state?.oled?'Локальный предпросмотр · OLED не подключён':!controllerConnected?'Нет связи · последние данные':!live?'Предпросмотр · синхронизация…':live.splash?'На OLED: заставка':live.setup?'На OLED: подключение Wi-Fi':!live.awake?'OLED спит · нажмите страницу для пробуждения':live.hold?'На OLED: '+['Часы','Свет','Климат'][page]+' · возврат через '+live.hold+' с':'На OLED: '+['Часы','Свет','Климат'][page]+' · по настройкам';
  document.querySelectorAll('.oled-preset').forEach((btn,i)=>btn.classList.toggle('selected',b===[32,140,240][i]));
  document.querySelectorAll('[data-preview]').forEach(btn=>{btn.classList.toggle('selected-theme',Number(btn.dataset.preview)===page);btn.setAttribute('aria-pressed',String(Number(btn.dataset.preview)===page))});
  const ctx=screen.getContext('2d');if(!ctx)return;ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingEnabled=false;ctx.fillStyle='#020608';ctx.fillRect(0,0,128,screen.height);if(size===2)return;
@@ -415,20 +415,20 @@ function updateOledPreview(){
  function txt(x,y,scale,value,right=128){for(const c of String(value).toUpperCase()){if(x+5*scale>right)break;const rows=ruGlyphs[c]||ruGlyphs['?'];rows.forEach((v,r)=>{for(let col=0;col<5;col++)if(v&(16>>col))ctx.fillRect(x+col*scale,y+r*scale,scale,scale)});x+=6*scale}}
  const hasLux=!!state?.sensor,hasClimate=!!state?.ahtDataValid,hasPressure=!!state?.bmpDataValid,skip=$('oledSkipMissing').checked;
  const title=currentProject.title||'ЛУННЫЙ САД',plants=currentProject.plants,channels=currentProject.channels;
- const circle=(x,y,r,fill)=>{ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);if(fill)ctx.fill();else{ctx.strokeStyle=ctx.fillStyle;ctx.stroke()}};
+ const circle=(x,y,r,fill)=>{for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){const d=dx*dx+dy*dy;if(d<=r*r&&(fill||d>=(r-1)*(r-1)))ctx.fillRect(x+dx,y+dy,1,1)}};
  if(live&&!live.awake)return;
  if(live?.splash||Date.now()<oledLocalSplashUntil){
-   const x=big?64:15,y=big?14:15,ink=ctx.fillStyle;circle(x,y,11,false);circle(x+5,y-4,9,true);ctx.fillStyle='#020608';circle(x+5,y-4,8,true);ctx.fillStyle=ink;ctx.fillRect(x+12,y-9,1,1);ctx.fillRect(x+13,y-11,1,1);
+   const x=big?64:15,y=big?14:15,ink=ctx.fillStyle;circle(x,y,11,true);ctx.fillStyle='#020608';circle(x+5,y-4,10,true);ctx.fillStyle=ink;for(let i=0;i<7;i++)ctx.fillRect(x-3+i,y+7-i,1,1);ctx.fillRect(x-3,y+2,1,6);ctx.fillRect(x+12,y-9,1,1);ctx.fillRect(x+13,y-11,1,1);
    if(big){ctx.fillRect(8,29,112,1);txt(4,34,1,title,124);txt(4,46,1,'UNIVERSAL CONTROL',124);txt(4,56,1,'V19.0.1')}else{txt(31,4,1,title);txt(31,15,1,'CONTROL');txt(31,24,1,'V19.0.1')}return;
  }
  if(live?.setup){txt(0,0,1,'ПОДКЛЮЧЕНИЕ WI-FI');txt(0,8,1,'LUNNY-SAD');txt(0,16,1,'192.168.4.1');txt(0,24,1,'БЕЗ ПАРОЛЯ');if(big){ctx.fillRect(0,35,128,1);txt(0,43,1,'ОТКРОЙТЕ БРАУЗЕР')}return}
  if(page===0){
    const y=big?14:0,t=live?.time??state?.time??'',valid=live?live.valid:state?.rtc,sec=valid?Number(t.slice(6,8)):0;
-   if(big){txt(0,0,1,title,95);txt(98,0,1,state?.wifi==='HOME'||state?.wifi==='HOME+NET'?'WI-FI':'ЛОК');ctx.fillRect(0,10,128,1)}
+   if(big){txt(0,0,1,title,95);txt(98,0,1,(live?live.sta:state?.wifi==='HOME'||state?.wifi==='HOME+NET')?'WI-FI':'ЛОК');ctx.fillRect(0,10,128,1)}
    txt(0,y,2,valid?t.slice(0,2)+(sec%2?' ':':')+t.slice(3,5):'--:--',60);txt(62,y+7,1,valid?t.slice(6,8):'--',76);
    if(channels&1)txt(80,y,1,state?.r1?'1 ВКЛ':'1 ВЫКЛ');if(channels&2)txt(80,y+8,1,state?.r2?'2 ВКЛ':'2 ВЫКЛ');
    if(big){if(hasClimate||!skip)txt(0,33,1,hasClimate?Number(state.airTemp).toFixed(1)+'° '+Math.round(state.airHumidity)+'%':'КЛИМАТ --',76);if(hasLux||!skip)txt(78,33,1,hasLux?Math.round(state.lux)+' ЛК':'СВЕТ --')}
-   if($('oledShowIP').checked)txt(0,big?44:17,1,'IP: '+(state?.ip||'—'));
+   if($('oledShowIP').checked)txt(0,big?44:17,1,'IP: '+(live?.ip||state?.ip||'—'));
    if(channels&&$('countdown').checked){const sec=Number(state?.oledTimerSec)||0,pad=n=>String(n).padStart(2,'0');txt(0,big?55:25,1,state?.r1||state?.r2?((valid||sec)?(sec?'ТАЙМЕР '+pad(Math.min(99,Math.floor(sec/3600)))+':'+pad(Math.floor(sec%3600/60)):plants?'ЛАМПЫ ВКЛ':'КАНАЛЫ ВКЛ'):'НЕТ ВРЕМЕНИ'):plants?'ЛАМПЫ ВЫКЛ':'КАНАЛЫ ВЫКЛ')}
  }else if(page===1){
    txt(0,0,1,'ОСВЕЩЁННОСТЬ');if(big)ctx.fillRect(0,10,128,1);txt(0,big?15:9,big&&hasLux?2:1,hasLux?Math.round(state.lux):'НЕТ ДАННЫХ',100);if(hasLux)txt(big?104:80,big?22:9,1,'ЛК');
