@@ -173,7 +173,10 @@ volatile bool oledBrightnessPending=false;
 volatile bool oledRedrawPending=false;
 volatile bool oledSettingsDirty=false;
 unsigned long oledLastActivity=0, oledSplashUntil=0, oledPageAt=0;
-uint8_t oledPage=0;
+uint8_t oledPage=0,oledManualPage=0;
+bool oledManualView=false;
+uint32_t oledManualAt=0;
+const uint32_t OLED_VIEW_MS=60000UL;
 bool ahtOK=false, bmpOK=false, climateValid=false, ahtDataValid=false, bmpDataValid=false;
 float airTempC=NAN, airHumidity=NAN, pressureHpa=NAN;
 unsigned long climateAt=0;
@@ -575,12 +578,12 @@ void networkTick(){
     }
   }
   if(stationReady()){
-    if(!staConnected){if(wifiEverConnected)wifiReconnects++;wifiEverConnected=true;staConnected=true;wifiConnectedAt=now;lastWifiChangeAt=now;wifiRetryCount=0;wifiLastError="";internetAvailable=false;internetCheckAt=0;Serial.print(F("LAN IP: "));Serial.println(WiFi.localIP());}
+    if(!staConnected){if(wifiEverConnected)wifiReconnects++;wifiEverConnected=true;staConnected=true;wifiConnectedAt=now;lastWifiChangeAt=now;wifiRetryCount=0;wifiLastError="";internetAvailable=false;internetCheckAt=0;Serial.print(F("LAN IP: "));Serial.println(WiFi.localIP());oledSplashUntil=0;oledRedrawPending=true;statusCacheDirty=true;}
     if(setupFinished&&!networkTesting&&apActive&&now-apStarted>=60000UL&&WiFi.softAPgetStationNum()==0)stopAP();
     // Never block commissioning or an active setup AP session with external DNS/TCP.
     if(setupFinished&&!networkTesting&&!finishRequested&&!scanRequested&&WiFi.scanComplete()!=-1&&now-wifiConnectedAt>=20000UL&&(!apActive||WiFi.softAPgetStationNum()==0))checkInternet();
   }else{
-    if(staConnected){staConnected=false;internetAvailable=false;lastWifiDisconnect=(int8_t)WiFi.status();lastWifiChangeAt=now;wifiLastError="Домашний Wi-Fi недоступен";}
+    if(staConnected){staConnected=false;internetAvailable=false;lastWifiDisconnect=(int8_t)WiFi.status();lastWifiChangeAt=now;wifiLastError="Домашний Wi-Fi недоступен";oledRedrawPending=true;statusCacheDirty=true;}
     startAP();
     if(!networkTesting&&cfg.wifiSsid[0]&&WiFi.scanComplete()!=-1&&now-wifiRetryAt>=WIFI_RETRY_MS){wifiRetryAt=now;WiFi.begin(cfg.wifiSsid,cfg.wifiPass);if(wifiRetryCount<10)wifiRetryCount++;}
   }
@@ -634,6 +637,7 @@ bool oledShowIP(){return !(oledCfg.reserved&16);}
 bool oledFlipped(){return (oledCfg.reserved&32)!=0;}
 bool oledSkipMissing(){return !(oledCfg.reserved&64);}
 bool oledPageAvailable(uint8_t page){return !oledSkipMissing()||page==0||(page==1?sensorOK:(ahtOK||bmpOK));}
+uint8_t oledVisiblePage(){if(oledManualView&&(uint32_t)(millis()-oledManualAt)<OLED_VIEW_MS)return oledManualPage;uint8_t page=oledAdv.pageMode==3?oledPage:oledAdv.pageMode;return oledAdv.pageMode==3&&!oledPageAvailable(page)?0:page;}
 void initOLED(){
   if(oledOK&&oledDevice)oled.ssd1306_command(SSD1306_DISPLAYOFF);
   oledFrameValid=false;oledFailures=0;oledOK=false;delete oledDevice;oledDevice=nullptr;oledI2CAddress=0;oledSplashUntil=0;
@@ -648,7 +652,7 @@ void initOLED(){
   oledOK=oled.begin(SSD1306_SWITCHCAPVCC,oledI2CAddress,false,false);
   if(!oledOK){delete oledDevice;oledDevice=nullptr;return;}
   oled.setRotation(oledFlipped()?2:0);
-  oledAwake=true;oledLastActivity=millis();oledPageAt=millis();oledPage=0;
+  oledAwake=true;oledLastActivity=millis();oledPageAt=millis();oledPage=0;oledManualView=false;
   oledBrightnessPending=true;oledRedrawPending=true;
 }
 void saveOledSettings(){oledCfg.magic=OLED_SETTINGS_MAGIC;EEPROM.put(sizeof(Config),oledCfg);commitSettings();}
@@ -790,11 +794,29 @@ void wakeOLED(){
   oledRedrawPending=true;
 }
 #include "oled_ru.h"
+void renderOledSplash(){
+  oled.clearDisplay();bool big=oledHeight==64;
+  int16_t cx=big?64:15,cy=big?14:15;
+  oled.drawCircle(cx,cy,11,SSD1306_WHITE);
+  oled.fillCircle(cx+5,cy-4,9,SSD1306_WHITE);
+  oled.fillCircle(cx+5,cy-4,8,SSD1306_BLACK);
+  oled.drawLine(cx-3,cy+7,cx+3,cy+1,SSD1306_WHITE);
+  oled.drawLine(cx-3,cy+7,cx-3,cy+2,SSD1306_WHITE);
+  oled.drawPixel(cx+12,cy-9,SSD1306_WHITE);oled.drawPixel(cx+13,cy-11,SSD1306_WHITE);
+  if(big){
+    oled.drawFastHLine(8,29,112,SSD1306_WHITE);
+    oledRu(4,34,1,project.title[0]?project.title:"ЛУННЫЙ САД",124);
+    oledRu(4,46,1,"UNIVERSAL CONTROL",124);
+    oledRu(4,56,1,"V19.0.1");
+  }else{
+    oledRu(31,4,1,project.title[0]?project.title:"ЛУННЫЙ САД");
+    oledRu(31,15,1,"CONTROL");
+    oledRu(31,24,1,"V19.0.1");
+  }
+  flushOledNoYield();
+}
 void drawOledSplash(){
-  if(!oledOK)return;oled.clearDisplay();
-  oled.drawRoundRect(1,1,126,oledHeight-2,4,SSD1306_WHITE);
-  oledRu(4,(oledHeight-14)/2,2,"ЛУННЫЙ САД");
-  flushOledNoYield();oledSplashUntil=millis()+1800UL;
+  if(!oledOK)return;oledSplashUntil=millis()+1800UL;renderOledSplash();
 }
 // Seconds until the next schedule boundary for an active channel.
 // Manual overrides use their own expiry timestamp.
@@ -819,49 +841,69 @@ uint32_t oledSecondsUntilOff(const DateTime& now){
 
 void oledCountdownLine(uint8_t y){
   if(!oledCfg.showCountdown)return;
-  if(!relayState[0]&&!relayState[1]){oledRu(0,y,1,"ЛАМПЫ ВЫКЛ");return;}
+  if(!relayState[0]&&!relayState[1]){oledRu(0,y,1,project.plants?"ЛАМПЫ ВЫКЛ":"КАНАЛЫ ВЫКЛ");return;}
   uint32_t left=oledSecondsUntilOff(cachedRtcNow);char b[32];
   if(!clockValid&&!left){oledRu(0,y,1,"НЕТ ВРЕМЕНИ");return;}
   if(left){snprintf(b,sizeof(b),"ТАЙМЕР %02lu:%02lu",(unsigned long)min(99UL,left/3600UL),(unsigned long)((left%3600UL)/60UL));oledRu(0,y,1,b);}
-  else oledRu(0,y,1,"ЛАМПЫ ВКЛ");
+  else oledRu(0,y,1,project.plants?"ЛАМПЫ ВКЛ":"КАНАЛЫ ВКЛ");
 }
+bool oledSetupScreen(){return apActive&&!stationReady()&&!setupFinished;}
+bool oledSplashActive(){return oledSplashUntil&&(int32_t)(millis()-oledSplashUntil)<0;}
 void updateOLED(){
   if(!oledOK||!oledAwake)return;
-  if(oledSplashUntil&&(int32_t)(millis()-oledSplashUntil)<0)return;
+  if(oledSplashActive()){renderOledSplash();return;}
   oledSplashUntil=0;oled.clearDisplay();
   char b[48];bool big=oledHeight==64;
-  if(apActive&&(!setupFinished||millis()-apStarted<60000UL||(!stationReady()&&millis()%30000UL<6000UL))){
+  if(oledSetupScreen()){
     oledRu(0,0,1,"ПОДКЛЮЧЕНИЕ WI-FI");oledRu(0,8,1,cfg.apSsid);
     oledRu(0,16,1,"192.168.4.1");
     oledRu(0,24,1,BENCH_OPEN_ACCESS?"БЕЗ ПАРОЛЯ":"ВВЕДИТЕ КЛЮЧ");
     if(big){oled.drawFastHLine(0,35,128,SSD1306_WHITE);oledRu(0,43,1,"ОТКРОЙТЕ БРАУЗЕР");}
     flushOledNoYield();return;
   }
-  uint8_t page=oledAdv.pageMode==3?oledPage:oledAdv.pageMode;
-  if(oledAdv.pageMode==3&&!oledPageAvailable(page))page=0;
+  uint8_t page=oledVisiblePage();
   if(page==0){
     uint8_t y=big?14:0;
-    if(big){oledRu(0,0,1,"ЛУННЫЙ САД");oledRu(98,0,1,stationReady()?"WI-FI":"ЛОК");oled.drawFastHLine(0,10,128,SSD1306_WHITE);}
-    if(clockValid)snprintf(b,sizeof(b),"%02u:%02u",cachedRtcNow.hour(),cachedRtcNow.minute());else strcpy(b,"--:--");
-    oledRu(0,y,2,b);oledRu(78,y,1,relayState[0]?"Л1 ВКЛ":"Л1 ВЫКЛ");oledRu(78,y+8,1,relayState[1]?"Л2 ВКЛ":"Л2 ВЫКЛ");
+    if(big){oledRu(0,0,1,project.title[0]?project.title:"ЛУННЫЙ САД",95);oledRu(98,0,1,stationReady()?"WI-FI":"ЛОК");oled.drawFastHLine(0,10,128,SSD1306_WHITE);}
+    if(clockValid)snprintf(b,sizeof(b),"%02u%c%02u",cachedRtcNow.hour(),cachedRtcNow.second()%2?' ':':',cachedRtcNow.minute());else strcpy(b,"--:--");
+    oledRu(0,y,2,b,60);
+    if(clockValid)snprintf(b,sizeof(b),"%02u",cachedRtcNow.second());else strcpy(b,"--");
+    oledRu(62,y+7,1,b,76);
+    if(channelEnabled(0))oledRu(80,y,1,relayState[0]?"1 ВКЛ":"1 ВЫКЛ");
+    if(channelEnabled(1))oledRu(80,y+8,1,relayState[1]?"2 ВКЛ":"2 ВЫКЛ");
     if(big){
-      if(ahtDataValid||!oledSkipMissing()){if(ahtDataValid)snprintf(b,sizeof(b),"%.1f°  %.0f%%",(double)airTempC,(double)airHumidity);else strcpy(b,"КЛИМАТ --");oledRu(0,33,1,b);}
+      if(ahtDataValid||!oledSkipMissing()){if(ahtDataValid)snprintf(b,sizeof(b),"%.1f° %.0f%%",(double)airTempC,(double)airHumidity);else strcpy(b,"КЛИМАТ --");oledRu(0,33,1,b,76);}
       if(luxValid||!oledSkipMissing()){if(luxValid)snprintf(b,sizeof(b),"%lu ЛК",(unsigned long)(luxNow+0.5f));else strcpy(b,"СВЕТ --");oledRu(78,33,1,b);}
-      if(oledShowIP()){snprintf(b,sizeof(b),"IP: %s",currentIp().c_str());oledRu(0,44,1,b);}oledCountdownLine(55);
-    }else{if(oledShowIP()){snprintf(b,sizeof(b),"IP: %s",currentIp().c_str());oledRu(0,17,1,b);}oledCountdownLine(25);}
+      if(oledShowIP()){snprintf(b,sizeof(b),"IP: %s",currentIp().c_str());oledRu(0,44,1,b);}if(project.channels)oledCountdownLine(55);
+    }else{if(oledShowIP()){snprintf(b,sizeof(b),"IP: %s",currentIp().c_str());oledRu(0,17,1,b);}if(project.channels)oledCountdownLine(25);}
   }else if(page==1){
     oledRu(0,0,1,"ОСВЕЩЁННОСТЬ");if(big)oled.drawFastHLine(0,10,128,SSD1306_WHITE);
-    if(sensorOK&&luxValid)snprintf(b,sizeof(b),"%lu ЛК",(unsigned long)(luxNow+0.5f));else strcpy(b,"НЕТ ДАННЫХ");
-    oledRu(0,big?15:9,big&&luxValid?2:1,b);
-    snprintf(b,sizeof(b),"Л1 %lu/%u МИН",(unsigned long)(smartCfg.dailySeconds[0]/60UL),(unsigned)smartCfg.maxMinutes[0]);oledRu(0,big?36:17,1,b);
-    snprintf(b,sizeof(b),"Л2 %lu/%u МИН",(unsigned long)(smartCfg.dailySeconds[1]/60UL),(unsigned)smartCfg.maxMinutes[1]);oledRu(0,big?47:25,1,b);
+    if(sensorOK&&luxValid)snprintf(b,sizeof(b),"%lu",(unsigned long)(luxNow+0.5f));else strcpy(b,"НЕТ ДАННЫХ");
+    oledRu(0,big?15:9,big&&luxValid?2:1,b,100);
+    if(sensorOK&&luxValid)oledRu(big?104:80,big?22:9,1,"ЛК");
+    if(channelEnabled(0)){snprintf(b,sizeof(b),"1 %lu/%u МИН",(unsigned long)(smartCfg.dailySeconds[0]/60UL),(unsigned)smartCfg.maxMinutes[0]);oledRu(0,big?36:17,1,b);}
+    if(channelEnabled(1)){snprintf(b,sizeof(b),"2 %lu/%u МИН",(unsigned long)(smartCfg.dailySeconds[1]/60UL),(unsigned)smartCfg.maxMinutes[1]);oledRu(0,big?47:25,1,b);}
   }else{
-    oledRu(0,0,1,"МИКРОКЛИМАТ");if(big)oled.drawFastHLine(0,10,128,SSD1306_WHITE);
-    if(ahtDataValid){snprintf(b,sizeof(b),"%.1f°",(double)airTempC);oledRu(0,big?15:9,2,b);snprintf(b,sizeof(b),"%.0f%%",(double)airHumidity);oledRu(76,big?15:9,2,b);}
-    else if(!oledSkipMissing()||!bmpDataValid)oledRu(0,big?15:9,1,"КЛИМАТ: НЕТ ДАННЫХ");
-    if(bmpDataValid){snprintf(b,sizeof(b),"%.0f ГПА",(double)pressureHpa);oledRu(0,big?40:25,1,b);}
-    else if(!oledSkipMissing())oledRu(0,big?40:25,1,"ДАВЛЕНИЕ --");
-    if(big&&ahtDataValid){oledRu(0,33,1,"ТЕМПЕРАТУРА");oledRu(76,33,1,"ВЛАЖН.");}
+    if(big){oledRu(0,0,1,"МИКРОКЛИМАТ");oled.drawFastHLine(0,10,128,SSD1306_WHITE);}
+    if(ahtDataValid||!oledSkipMissing()){
+      oledRu(0,big?13:0,1,"ТЕМПЕРАТУРА",73);oledRu(78,big?13:0,1,"ВЛАЖН.");
+      if(ahtDataValid)snprintf(b,sizeof(b),"%.1f°",(double)airTempC);else strcpy(b,"--");
+      oledRu(0,big?23:9,2,b,74);
+      if(ahtDataValid)snprintf(b,sizeof(b),"%.0f%%",(double)airHumidity);else strcpy(b,"--");
+      oledRu(78,big?23:9,2,b);
+    }
+    if(big){
+      if(ahtDataValid||!oledSkipMissing())oled.drawFastHLine(0,39,128,SSD1306_WHITE);
+      if(bmpDataValid||!oledSkipMissing()){
+        oledRu(0,ahtDataValid||!oledSkipMissing()?42:17,1,"ДАВЛЕНИЕ");
+        if(bmpDataValid)snprintf(b,sizeof(b),"%.0f",(double)pressureHpa);else strcpy(b,"--");
+        uint8_t yy=ahtDataValid||!oledSkipMissing()?50:28;oledRu(0,yy,2,b,72);oledRu(77,yy+7,1,"ГПА");
+      }else if(!ahtDataValid)oledRu(0,23,1,"НЕТ ДАННЫХ");
+    }else{
+      if(bmpDataValid||!oledSkipMissing()){if(bmpDataValid)snprintf(b,sizeof(b),"%.0f ГПА",(double)pressureHpa);else strcpy(b,"ДАВЛЕНИЕ --");oledRu(0,25,1,b);}
+      else if(!ahtDataValid)oledRu(0,9,1,"НЕТ ДАННЫХ");
+      if(!ahtDataValid&&oledSkipMissing()&&bmpDataValid){oledRu(0,0,1,"ДАВЛЕНИЕ");snprintf(b,sizeof(b),"%.0f",(double)pressureHpa);oledRu(0,10,2,b,72);oledRu(77,17,1,"ГПА");}
+    }
   }
   flushOledNoYield();
 }
@@ -964,7 +1006,7 @@ void statusCacheRebuild(){
     statusAppend(",\"reason%u\":",(unsigned)(ch+1));statusAppendJsonString(channelReason(ch));
   }
   statusAppend(",\"oledCountdown\":%u,\"oledBrightness\":%u,\"oledSplash\":%u,\"oledAwake\":%s",(unsigned)oledCfg.showCountdown,(unsigned)oledCfg.brightness,(unsigned)oledCfg.splash,oledAwake?"true":"false");
-  statusAppend(",\"oledPageMode\":%u,\"oledCurrentPage\":%u,\"oledRotateSeconds\":%u,\"oledSleepMinutes\":%u,\"oledNightEnabled\":%u,\"oledNightBrightness\":%u,\"oledNightStart\":%u,\"oledNightEnd\":%u",(unsigned)oledAdv.pageMode,(unsigned)(oledAdv.pageMode==3?oledPage:oledAdv.pageMode),(unsigned)oledAdv.rotateSeconds,(unsigned)oledAdv.sleepMinutes,(unsigned)oledAdv.nightEnabled,(unsigned)oledAdv.nightBrightness,(unsigned)oledAdv.nightStart,(unsigned)oledAdv.nightEnd);
+  statusAppend(",\"oledPageMode\":%u,\"oledCurrentPage\":%u,\"oledRotateSeconds\":%u,\"oledSleepMinutes\":%u,\"oledNightEnabled\":%u,\"oledNightBrightness\":%u,\"oledNightStart\":%u,\"oledNightEnd\":%u",(unsigned)oledAdv.pageMode,(unsigned)oledVisiblePage(),(unsigned)oledAdv.rotateSeconds,(unsigned)oledAdv.sleepMinutes,(unsigned)oledAdv.nightEnabled,(unsigned)oledAdv.nightBrightness,(unsigned)oledAdv.nightStart,(unsigned)oledAdv.nightEnd);
   statusAppend(",\"oledTimerSec\":%lu",(unsigned long)oledSecondsUntilOff(cachedRtcNow));
   statusAppend(",\"oledSize\":%u,\"oledAddress\":%u,\"oledShowIP\":%u,\"oledFlip\":%u,\"oledSkipMissing\":%u",(unsigned)oledSizeChoice(),(unsigned)oledAddressChoice(),(unsigned)oledShowIP(),(unsigned)oledFlipped(),(unsigned)oledSkipMissing());
   statusAppend(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s",(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
@@ -1041,7 +1083,7 @@ void refreshRtcCache(){
   tickSoftwareClock();
   if(rtcCacheAt&&now-rtcCacheAt<1000UL)return;
   rtcCacheAt=now;
-  const bool wasValid=clockValid;const uint8_t wasSource=clockSource;
+  const bool wasValid=clockValid;const uint8_t wasSource=clockSource,wasSecond=cachedRtcNow.second();
   clockValid=false;clockSource=0;
   if(rtcOK){
     Wire.beginTransmission(0x68);
@@ -1062,6 +1104,7 @@ void refreshRtcCache(){
     DateTime d(softClockEpoch);if(d.isValid()&&d.year()>=2024&&d.year()<=2099){cachedRtcNow=d;clockValid=true;clockSource=3;}
   }
   cachedRtcValid=clockValid;
+  if(clockValid&&wasSecond!=cachedRtcNow.second()&&oledVisiblePage()==0)oledRedrawPending=true;
   if(wasValid!=clockValid||wasSource!=clockSource){statusCacheDirty=true;automationPending=true;oledRedrawPending=true;}
 }
 
@@ -1122,6 +1165,22 @@ void projectApi(){
   j+=",\"hidden\":"+String(project.hidden)+",\"channels\":"+String(project.channels)+",\"plants\":"+String(project.plants)+",\"icon\":"+String(project.icon)+",\"icon1\":"+String(project.channelIcons[0])+",\"icon2\":"+String(project.channelIcons[1])+",\"wide\":"+String(project.wide)+",\"order\":\"";
   for(uint8_t i=0;i<4;i++)j+=(char)('0'+project.order[i]);j+="\"}";
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",j);
+}
+
+void oledViewApi(){
+  if(!authorizeWeb())return;
+  if(server.method()==HTTP_POST){
+    if(!oledOK||oledSizeChoice()==2){errorApi(409,"OLED не подключён");return;}
+    String v=server.arg("page");if(v!="0"&&v!="1"&&v!="2"&&v!="3"&&v!="4"){errorApi(400,"Неизвестная страница OLED");return;}
+    uint8_t page=v.toInt();oledSplashUntil=0;oledManualView=page<3;
+    if(page<3){oledManualPage=page;oledManualAt=millis();}
+    if(page==4)oledSplashUntil=millis()+3500UL;
+    wakeOLED();statusCacheDirty=true;
+  }
+  uint32_t elapsed=millis()-oledManualAt;
+  uint32_t left=oledManualView&&elapsed<OLED_VIEW_MS?(OLED_VIEW_MS-elapsed+999)/1000:0;
+  char json[192];snprintf(json,sizeof(json),"{\"page\":%u,\"hold\":%lu,\"awake\":%s,\"splash\":%s,\"setup\":%s,\"second\":%u,\"time\":\"%02u:%02u:%02u\",\"valid\":%s}",(unsigned)oledVisiblePage(),(unsigned long)left,oledAwake?"true":"false",oledSplashActive()?"true":"false",oledSetupScreen()?"true":"false",(unsigned)cachedRtcNow.second(),(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second(),clockValid?"true":"false");
+  server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",json);
 }
 
 #include "backup_settings.h"
@@ -1292,7 +1351,7 @@ void setupApi(){
    uint8_t hw=(uint8_t)(size|(address<<2)|flags);if(hw!=oledCfg.reserved){if((hw^oledCfg.reserved)&0x2F)oledReinitPending=true;oledCfg.reserved=hw;oledRedrawPending=true;}
    oledCfg.showCountdown=(uint8_t)show;oledCfg.brightness=(uint8_t)b;oledCfg.splash=(uint8_t)sp;
    oledSettingsDirty=true;
-   if(advanced){oledAdv=next;oledAdvancedDirty=true;oledPage=0;oledPageAt=millis();}
+   if(advanced){oledAdv=next;oledAdvancedDirty=true;oledPage=0;oledPageAt=millis();oledManualView=false;oledSplashUntil=0;}
    if(oledOK){oledBrightnessPending=true;wakeOLED();}
    server.send(200,"text/plain; charset=utf-8","Настройки OLED приняты и будут сохранены.");
  });
@@ -1303,6 +1362,7 @@ void setupApi(){
   for(uint8_t i=0;i<2;i++)if(spillCfg.lux[i]!=(uint32_t)v[3+i]){spillCfg.lux[i]=v[3+i];spillCfg.calibrated&=~(1U<<i);spillSavePending=true;}
   windowLightValid=false;luxDemand[0]=luxDemand[1]=false;saveLightEstimateSettings();statusCacheDirty=true;server.send(200,"text/plain; charset=utf-8","Модель света сохранена");
  });
+ server.on("/api/oled/view",HTTP_GET,oledViewApi);server.on("/api/oled/view",HTTP_POST,oledViewApi);
  server.on("/api/oled/wake",HTTP_POST,[]{statusCacheDirty=true;
    if(!authorizeWeb())return;
    if(oledOK)wakeOLED();
@@ -1400,7 +1460,7 @@ void setup(){
   loadPanelSettings();
   loadWeeklySettings();
   loadSmartSettings();
-  if(oledOK){oled.ssd1306_command(SSD1306_SETCONTRAST);oled.ssd1306_command(oledCfg.brightness);oledLastActivity=millis();if(oledCfg.splash)drawOledSplash();}
+  if(oledOK){oled.ssd1306_command(SSD1306_SETCONTRAST);oled.ssd1306_command(oledCfg.brightness);oledLastActivity=millis();}
   // Probe I2C addresses before slower driver initialization on a bare board.
   Wire.beginTransmission(0x23);sensorOK=Wire.endTransmission()==0 && lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
   Wire.beginTransmission(0x38);ahtOK=Wire.endTransmission()==0 && aht20.begin(&Wire);
@@ -1420,7 +1480,7 @@ void setup(){
   loadClockSettings();
   loadLightEstimateSettings();
   loadOledAdvancedSettings();oledPage=0;oledPageAt=millis();
-  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();configureTime();connectWiFi();
+  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();if(oledOK&&oledCfg.splash)drawOledSplash();configureTime();connectWiFi();
   setupApi();
   refreshRtcCache();
   minFreeHeap=ESP.getFreeHeap();
@@ -1428,7 +1488,7 @@ void setup(){
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v19.0 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v19.0.1 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 bool probeI2C(uint8_t address){Wire.beginTransmission(address);return Wire.endTransmission()==0;}
 void recoverSensors(uint32_t now){
@@ -1483,10 +1543,11 @@ void loop(){
       oledBrightnessPending=false;oled.ssd1306_command(SSD1306_SETCONTRAST);oled.ssd1306_command(desired);oledEffectiveContrast=desired;
     }
     if(oledAwake&&!(apActive&&!setupFinished)&&oledAdv.sleepMinutes>0&&now-oledLastActivity>=(uint32_t)oledAdv.sleepMinutes*60000UL){
-      oled.ssd1306_command(SSD1306_DISPLAYOFF);oledAwake=false;
+      oled.ssd1306_command(SSD1306_DISPLAYOFF);oledAwake=false;statusCacheDirty=true;
     }
-    if(oledAwake&&oledAdv.pageMode==3&&now-oledPageAt>=(uint32_t)oledAdv.rotateSeconds*1000UL){
-      do{oledPage=(oledPage+1)%3;}while(!oledPageAvailable(oledPage));oledPageAt=now;oledRedrawPending=true;
+    if(oledManualView&&(uint32_t)(now-oledManualAt)>=OLED_VIEW_MS){oledManualView=false;oledPageAt=now;oledRedrawPending=true;statusCacheDirty=true;}
+    if(oledAwake&&!oledManualView&&oledAdv.pageMode==3&&now-oledPageAt>=(uint32_t)oledAdv.rotateSeconds*1000UL){
+      do{oledPage=(oledPage+1)%3;}while(!oledPageAvailable(oledPage));oledPageAt=now;oledRedrawPending=true;statusCacheDirty=true;
     }
   }
   if(oledRedrawPending){oledRedrawPending=false;oledAt=now;updateOLED();}
@@ -1517,7 +1578,7 @@ void loop(){
   recoverSensors(now);
   // Update the selected OLED page while awake; sleep and rotation are handled above.
   // A 2-second refresh is sufficient for minute-resolution time/IP/countdown.
-  if(now-oledAt>=2000UL){oledAt=now;updateOLED();}
+  if(now-oledAt>=(oledVisiblePage()==0?1000UL:2000UL)){oledAt=now;updateOLED();}
   networkTick();checkNtp();eventTick();historyTick();
   if(statusCacheDirty){statusCacheDirty=false;statusCacheRebuild();}
   yield();

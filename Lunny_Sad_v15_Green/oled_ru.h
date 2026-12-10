@@ -66,8 +66,8 @@ static const uint8_t lunnyAscii[][8] PROGMEM = {
 {68,30,17,17,17,17,17,30},
 {63,14,17,1,2,4,0,4}
 };
-static void oledRu(int16_t x,int16_t y,uint8_t scale,const char* text){
-  while(*text && x+5*scale<=128){
+static void oledRu(int16_t x,int16_t y,uint8_t scale,const char* text,int16_t right=128){
+  while(*text && x+5*scale<=right){
     uint8_t b=(uint8_t)*text++;uint16_t cp=b;
     if((b&0xE0)==0xC0 && *text && (((uint8_t)*text&0xC0)==0x80)){cp=((b&31)<<6)|((uint8_t)*text++&63);}
     else if(b>=128){while(*text&&(((uint8_t)*text&0xC0)==0x80))text++;cp='?';}
