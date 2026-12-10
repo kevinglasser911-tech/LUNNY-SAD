@@ -7,7 +7,7 @@
 Контроллер домашней оранжереи на NodeMCU ESP8266. Управляет двумя фитолампами, приблизительно оценивает световую норму растений и показывает микроклимат. Всё управление — в браузере телефона или компьютера, без облака и отдельного приложения.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Версия-v19.0.4_beta-357b54?style=flat-square" alt="v19.0.4 beta">
+  <img src="https://img.shields.io/badge/Версия-v19.0.5_beta-357b54?style=flat-square" alt="v19.0.5 beta">
   <img src="https://img.shields.io/badge/Плата-ESP8266-344b56?style=flat-square" alt="ESP8266">
   <a href="https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/workflows/web-installer.yml"><img src="https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/workflows/web-installer.yml/badge.svg" alt="Сборка и публикация"></a>
 </p>
@@ -17,6 +17,14 @@
   <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/"><img src="https://img.shields.io/badge/USB-УСТАНОВИТЬ-35677e?style=for-the-badge" alt="Установить через USB"></a>
   <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title"><img src="https://img.shields.io/badge/BIN-СКАЧАТЬ-4d7960?style=for-the-badge" alt="Скачать BIN"></a>
 </p>
+
+## Подключить Home Assistant
+
+<p><img src="https://raw.githubusercontent.com/kevinglasser911-tech/LUNNY-SAD/main/custom_components/lunny_sad/brand/icon.png" width="80" alt="Лунный сад"></p>
+
+**[Открыть в HACS / Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=kevinglasser911-tech&repository=LUNNY-SAD&category=integration)** · [Добавить интеграцию](https://my.home-assistant.io/redirect/config_flow_start/?domain=lunny_sad) · [Пошаговое руководство](docs/HOME_ASSISTANT_RU.md)
+
+Если прямая ссылка не открывается, в HACS → три точки → Пользовательские репозитории вставьте `https://github.com/kevinglasser911-tech/LUNNY-SAD`, выберите «Интеграция», скачайте Lunny Sad и перезапустите Home Assistant. В новых версиях HA используйте Настройки → Marketplace → Добавить по ссылке.
 
 ## О проекте
 
@@ -136,7 +144,7 @@
 
 ### Альтернативная установка через ESP Tool
 
-1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v19.0.4-beta.bin`.
+1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v19.0.5-beta.bin`.
 2. Откройте [официальный ESP Tool](https://espressif.github.io/esptool-js/) на компьютере в Chrome или Edge. Подключите плату по USB с отключённой силовой нагрузкой.
 3. Выберите скорость 115200, нажмите Connect и выберите COM-порт. Проверьте, что определён ESP8266.
 4. В Program выберите BIN, укажите Flash Address `0x0000`. Оставьте параметры Flash без изменения (Keep, если доступны); для сохранения настроек не включайте Erase all.

@@ -23,6 +23,14 @@ class LunnyCoordinator(DataUpdateCoordinator):
         except HomeAssistantError as err:
             raise UpdateFailed(str(err)) from err
 
+    async def async_relay(self, channel, state):
+        if not self.last_update_success:
+            raise HomeAssistantError("Контроллер недоступен")
+        try:
+            await self.api.relay(channel, state, self.device_id)
+        finally:
+            await self.async_request_refresh()
+
 async def async_setup_entry(hass, entry):
     coordinator = LunnyCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
