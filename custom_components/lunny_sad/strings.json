@@ -8,6 +8,14 @@
           "host": "Controller IP",
           "key": "Integration key"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure connection",
+        "description": "Enter the new IP and key for the same controller. Entities and history are retained.",
+        "data": {
+          "host": "Controller IP",
+          "key": "Integration key"
+        }
       }
     },
     "error": {
@@ -15,7 +23,8 @@
       "invalid_input": "Enter a local IPv4 address and a 32-character hexadecimal key."
     },
     "abort": {
-      "already_configured": "Device already configured"
+      "already_configured": "Device already configured",
+      "wrong_device": "A different controller was found."
     }
   }
 }

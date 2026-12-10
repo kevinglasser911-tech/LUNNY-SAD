@@ -9,7 +9,7 @@ BOOL_FIELDS = ("luxValid", "windowValid", "ahtValid", "bmpValid", "r1", "r2", "e
 NUMBER_FIELDS = ("lux", "windowLux", "temperature", "humidity", "pressure", "used1", "used2", "rssi", "heap", "uptime")
 
 def validate_status(data):
-    if not isinstance(data, dict) or type(data.get("api")) is not int or data["api"] != 1 or not re.fullmatch(r"[0-9a-f]{6}", str(data.get("id", ""))):
+    if not isinstance(data, dict) or type(data.get("api")) is not int or data["api"] != 1 or not isinstance(data.get("id"), str) or not re.fullmatch(r"[0-9a-f]{6}", data["id"]):
         raise HomeAssistantError("Несовместимый API Лунного сада")
     if any(type(data.get(k)) is not bool for k in BOOL_FIELDS):
         raise HomeAssistantError("Некорректное состояние контроллера")
