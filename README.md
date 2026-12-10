@@ -7,7 +7,7 @@
 Контроллер домашней оранжереи на NodeMCU ESP8266. Управляет двумя фитолампами, приблизительно оценивает световую норму растений и показывает микроклимат. Всё управление — в браузере телефона или компьютера, без облака и отдельного приложения.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Версия-v19.0.3_beta-357b54?style=flat-square" alt="v19.0.3 beta">
+  <img src="https://img.shields.io/badge/Версия-v19.0.4_beta-357b54?style=flat-square" alt="v19.0.4 beta">
   <img src="https://img.shields.io/badge/Плата-ESP8266-344b56?style=flat-square" alt="ESP8266">
   <a href="https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/workflows/web-installer.yml"><img src="https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/workflows/web-installer.yml/badge.svg" alt="Сборка и публикация"></a>
 </p>
@@ -17,6 +17,13 @@
   <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/"><img src="https://img.shields.io/badge/USB-УСТАНОВИТЬ-35677e?style=for-the-badge" alt="Установить через USB"></a>
   <a href="https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title"><img src="https://img.shields.io/badge/BIN-СКАЧАТЬ-4d7960?style=for-the-badge" alt="Скачать BIN"></a>
 </p>
+
+## v19.0.4 beta — Home Assistant и устойчивость
+
+- Локальная интеграция Home Assistant через HACS, датчики, два реле и кнопки Авто.
+- Отдельный ползунок, ключ API, проверка и настройка удалённого HTTPS-доступа через HA.
+- Ограниченное время ожидания AHT20, восстановление BMP280, повтор отложенной записи EEPROM.
+- Автоматическая компиляция и тесты; необходима проверка реальной платы и Home Assistant.
 
 ## v19.0.3 — финальная ревизия интерфейса
 
@@ -131,7 +138,7 @@
 
 ## Установка и первый запуск
 
-**v19.0.3 beta · NodeMCU ESP8266 (4 МБ).** Публикация v19.0.3 выполняется после автоматических проверок; страница установки показывает фактически опубликованный BIN. Физические испытания ещё не завершены.
+**v19.0.4 beta · NodeMCU ESP8266 (4 МБ).** Публикация v19.0.4 выполняется после автоматических проверок; страница установки показывает фактически опубликованный BIN. Физические испытания ещё не завершены.
 
 1. Подключите плату по USB к компьютеру кабелем с передачей данных. Отключите силовую нагрузку.
 2. Откройте [веб-прошивальщик](https://kevinglasser911-tech.github.io/LUNNY-SAD/) в Chrome или Edge, выберите COM-порт и установите прошивку. Arduino IDE не требуется.
@@ -143,7 +150,7 @@
 
 ### Альтернативная установка через ESP Tool
 
-1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v19.0.3-beta.bin`.
+1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v19.0.4-beta.bin`.
 2. Откройте [официальный ESP Tool](https://espressif.github.io/esptool-js/) на компьютере в Chrome или Edge. Подключите плату по USB с отключённой силовой нагрузкой.
 3. Выберите скорость 115200, нажмите Connect и выберите COM-порт. Проверьте, что определён ESP8266.
 4. В Program выберите BIN, укажите Flash Address `0x0000`. Оставьте параметры Flash без изменения (Keep, если доступны); для сохранения настроек не включайте Erase all.
@@ -259,7 +266,7 @@ BH1750, AHT20, BMP280, DS3231 и SSD1306 подключаются паралле
 
 </details>
 
-## Home Assistant (кандидат)
+## Home Assistant
 
 Локальная интеграция через HACS без MQTT: [инструкция на русском](docs/HOME_ASSISTANT_RU.md). Требуется совместимая прошивка с включённым API Home Assistant.
 
