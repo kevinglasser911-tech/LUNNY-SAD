@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FIRMWARE_REF: '45acfda31223cd13de39340ee13aa038aa7018ab'
+  FIRMWARE_REF: '0cec7cbb89c8a5f70b676323ad3827b2e7004f7c'
 
 jobs:
   build:
