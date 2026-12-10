@@ -47,7 +47,7 @@ replace('<div class="clock-reminder" id="clockReminder"', '''
 </details><div class="clock-reminder" id="clockReminder"''')
 replace('<a class="btn" href="/setup">Изменить сеть</a>', '''<button class="btn" type="button" onclick="demoNetwork()">Изменить режим</button>''')
 replace('<p class="desc">Домашняя сеть или автономная работа</p>', '''<p class="desc">Виртуальная сеть. Реальные сети и пароли не используются.</p><div class="field"><label for="demoWifi">Режим подключения</label><select id="demoWifi"><option value="HOME+NET">Домашняя сеть с интернетом</option><option value="HOME">Домашняя сеть без интернета</option><option value="AP">Автономная точка доступа</option></select></div>''')
-replace('<a class="btn" href="/update">Проверить обновления</a>', '''<button class="btn outline" type="button" onclick="notify('Демо: установлена актуальная v19.0 beta')">Проверить обновления</button><a class="btn" href="../">Открыть веб-прошивальщик</a>''')
+replace('<a class="btn" href="/update">Проверить обновления</a>', '''<button class="btn outline" type="button" onclick="notify('Демо: установлена актуальная v19.0.1 beta')">Проверить обновления</button><a class="btn" href="../">Открыть веб-прошивальщик</a>''')
 replace('<p class="hint">Во время записи не отключайте питание контроллера.</p>', '<p class="hint">В демо запись прошивки отключена. Для реальной установки откройте веб-прошивальщик.</p>')
 replace('accept=".lsb,text/plain"', 'accept=".json,application/json"')
 replace('Пароли Wi-Fi и суточные накопления не включаются.', 'Демо-файл JSON предназначен только для этой страницы и несовместим с резервными копиями физической платы.')

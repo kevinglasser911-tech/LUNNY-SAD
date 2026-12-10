@@ -43,7 +43,7 @@ function initial(now,legacy=false){
    timers:[0,0],used:[205*60,125*60],demand:[true,false],clockValid:true,
    journal:[[16,0,Math.floor(start/1000)],[1,0,Math.floor(start/1000)],[5,0,Math.floor(start/1000)],[11,0,Math.floor(start/1000)]],
    history:Array.from({length:24},(_,i)=>[i*1800,Math.round((1200+4200*Math.max(0,Math.sin(i/23*Math.PI)))/10),Math.round(220+18*Math.sin(i/23*Math.PI)),Math.round(58-8*Math.sin(i/23*Math.PI)),1011+Math.round(Math.sin(i/7)),15]),
-   lastHistory:0,oledTouch:now,day:localDate(new Date(start)).slice(0,10)};
+   lastHistory:0,oledTouch:now,oledView:null,oledViewAt:now,oledSplashUntil:0,oledRotateAt:now,day:localDate(new Date(start)).slice(0,10)};
 }
 function create(options={}){
  const now=options.now||Date.now;
@@ -91,7 +91,8 @@ function create(options={}){
   c.oledNightActive=!!c.oledNightEnabled&&m.clockValid&&c.oledNightStart!==c.oledNightEnd&&(c.oledNightStart<c.oledNightEnd?(d.getHours()>=c.oledNightStart&&d.getHours()<c.oledNightEnd):(d.getHours()>=c.oledNightStart||d.getHours()<c.oledNightEnd));
   if(c.oledSleepMinutes&&t-m.oledTouch>=c.oledSleepMinutes*60000)c.oledAwake=false;
   const pages=c.oledSkipMissing?[0,...(c.sensor?[1]:[]),...(c.ahtOK||c.bmpOK?[2]:[])]:[0,1,2];
-  c.oledCurrentPage=c.oledPageMode===3?pages[Math.floor((t-m.boot)/1000/c.oledRotateSeconds)%pages.length]:c.oledPageMode;
+  if(m.oledView!==null&&t-m.oledViewAt>=60000){m.oledView=null;m.oledRotateAt=t}
+  c.oledCurrentPage=m.oledView!==null?m.oledView:c.oledPageMode===3?pages[Math.floor((t-m.oledRotateAt)/1000/c.oledRotateSeconds)%pages.length]:c.oledPageMode;
   for(let ch=1;ch<=2;ch++){
    const i=ch-1;
    if(c['r'+ch])m.used[i]+=dt;
@@ -191,7 +192,11 @@ function create(options={}){
    case '/api/oled':{
     const defs={size:[0,2],address:[0,2],showIP:[0,1],flip:[0,1],skipMissing:[0,1],countdown:[0,1],brightness:[1,255],splash:[0,1],pageMode:[0,3],rotateSeconds:[4,30],sleepMinutes:[0,120],nightEnabled:[0,1],nightBrightness:[1,255],nightStart:[0,23],nightEnd:[0,23]};
     const patch={};for(const [k,[lo,hi]] of Object.entries(defs))patch['oled'+k[0].toUpperCase()+k.slice(1)]=num(data[k],lo,hi,true);
-    Object.assign(c,patch);c.oledAwake=true;m.oledTouch=now();return changed();
+    Object.assign(c,patch);c.oledAwake=true;m.oledTouch=now();m.oledView=null;m.oledSplashUntil=0;m.oledRotateAt=now();return changed();
+   }
+   case '/api/oled/view':{
+    if(data){if(!c.oled)throw Error('OLED не подключён');const page=num(data.page,0,4,true);m.oledView=page<3?page:null;m.oledViewAt=now();m.oledRotateAt=now();m.oledSplashUntil=page===4?now()+3500:0;c.oledAwake=true;m.oledTouch=now();tick()}
+    return JSON.stringify({ip:c.ip,sta:c.wifi!=='AP',page:c.oledCurrentPage,hold:m.oledView===null?0:Math.max(0,Math.ceil((60000-(now()-m.oledViewAt))/1000)),awake:c.oledAwake,splash:now()<m.oledSplashUntil,setup:false,second:new Date(m.virtual).getSeconds(),time:c.time,valid:c.rtc});
    }
    case '/api/oled/wake':c.oledAwake=true;m.oledTouch=now();return changed();
    case '/api/light-estimate':{const a=num(data.spill1??c.spill1,0,99999,true),b=num(data.spill2??c.spill2,0,99999,true);if(a!==c.spill1)c.spillCalibrated&=~1;if(b!==c.spill2)c.spillCalibrated&=~2;Object.assign(c,{ambientPercent:num(data.ambientPercent,0,100),lampLux1:num(data.lampLux1,0,30000),lampLux2:num(data.lampLux2,0,30000),spill1:a,spill2:b});return changed();}

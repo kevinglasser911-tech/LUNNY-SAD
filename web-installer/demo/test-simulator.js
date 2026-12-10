@@ -75,3 +75,17 @@ admin.request('/api/schedule',{ch:1,start:'00:00',end:'00:00',days:127,luxOn:250
 assert.equal(ast().r1,true);assert.equal(ast().r2,false);
 admin.request('/api/project',{...ap(),title:'Контроллер',name1:'Вентилятор',icon:4,confirm:0});assert.equal(ast().allLightsPaused,false);assert.equal(ast().lampName1,'Вентилятор');
 console.log('Project profiles: validation, confirmation, hardware disable, plant preservation and generic schedule passed.');
+
+let oledNow=20000000;const display=globalThis.LunnyDemo.create({now:()=>oledNow});
+const view=()=>JSON.parse(display.request('/api/oled/view'));
+assert.equal(view().page,0);assert.equal(view().hold,0);
+const first=view().second;oledNow+=1000;assert.equal(view().second,(first+1)%60);
+assert.equal(JSON.parse(display.request('/api/oled/view',{page:2})).page,2);
+assert.equal(view().hold,60);oledNow+=59000;assert.equal(view().page,2);
+oledNow+=1000;assert.equal(view().page,0);assert.equal(view().hold,0);
+display.request('/api/oled/view',{page:1});display.request('/api/oled/view',{page:3});assert.equal(view().page,0);
+display.request('/api/oled/view',{page:4});assert.equal(view().splash,true);oledNow+=4000;assert.equal(view().splash,false);
+display.setEnvironment('oled',false);assert.throws(()=>display.request('/api/oled/view',{page:2}));
+display.setEnvironment('wifi','AP');assert.equal(view().sta,false);assert.equal(view().ip,'192.168.4.1');
+display.setEnvironment('wifi','HOME');assert.equal(view().sta,true);assert.equal(view().ip,'192.0.2.18');
+console.log('OLED live view: seconds, temporary pages, timeout, restore, splash and network passed.');

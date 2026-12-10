@@ -40,6 +40,23 @@ async function main(){
    assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
    await layout('theme '+theme);
   }
+  await page.evaluate(()=>location.hash='#settings/display');
+  await page.locator('#setting-display').waitFor({state:'visible'});
+  await page.waitForFunction(()=>oledLive!==null);
+  await page.locator('[data-preview="2"]').click();
+  await page.waitForFunction(()=>oledLive?.page===2&&oledLive?.hold>0);
+  assert.equal(await page.locator('[data-preview="2"]').getAttribute('aria-pressed'),'true');
+  await page.locator('button[onclick="previewPage(3)"]').click();
+  await page.waitForFunction(()=>oledLive?.hold===0&&oledLive?.page===0);
+  await page.locator('button[onclick="previewPage(4)"]').click();
+  await page.waitForFunction(()=>oledLive?.splash===true);
+  await page.waitForFunction(()=>oledLive?.splash===false);
+  await page.locator('#oledSize').selectOption('1');
+  await page.locator('[data-preview="2"]').click();
+  assert.equal(await page.locator('#oledPreview').getAttribute('height'),'64');
+  await layout('OLED 128x64 draft');
+  await page.locator('#oledSaveBtn').click();
+  await page.waitForFunction(()=>state.oledSize===1&&!actionPending);
   await page.evaluate(()=>location.hash='#schedule');
   await page.locator('#scheduleCard1').waitFor();
   const start=page.locator('#start1'),old=await start.inputValue();
