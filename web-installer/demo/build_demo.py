@@ -14,7 +14,7 @@ def replace(old, new):
     html = html.replace(old,new,1)
 replace('<title>Лунный сад — умное освещение</title>', '<title>Лунный сад · Интерактивное демо</title><link rel="icon" href="../icon.svg">')
 # Demo has separate browser presentation settings; it cannot change the hardware.
-for key in ('lunny-theme-v2','lunny-metrics-v1','lunny-economy'):
+for key in ('lunny-theme-v2','lunny-metrics-v1','lunny-economy','lunny-ha-remote-v1'):
     html = html.replace(key, 'demo-'+key)
 # The project brand is now supplied by the virtual profile.
 replace('</style>', '''
