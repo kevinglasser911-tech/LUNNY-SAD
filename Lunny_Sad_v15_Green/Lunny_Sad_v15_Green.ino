@@ -12,7 +12,7 @@
 #include "setup_page.h"
 #include <Wire.h>
 #include <BH1750.h>
-#include <Adafruit_AHTX0.h>
+#include "aht_safe.h"
 #include <Adafruit_BMP280.h>
 #include <RTClib.h>
 #include <Adafruit_GFX.h>
@@ -75,8 +75,8 @@ const uint8_t RELAY_ON = HIGH, RELAY_OFF = LOW;
 
 ESP8266WebServer server(80);
 BH1750 lightMeter;
-Adafruit_AHTX0 aht20;
 Adafruit_BMP280 bmp280;
+uint8_t bmpAddress=0;
 RTC_DS3231 rtc;
 Adafruit_SSD1306 *oledDevice=nullptr;
 #define oled (*oledDevice)
@@ -292,7 +292,9 @@ bool lightPauseSavePending=false,clockSavePending=false,lightEstimateSavePending
 uint32_t dateKey(const DateTime& d){return (uint32_t)d.year()*10000UL+(uint32_t)d.month()*100UL+d.day();}
 uint32_t crc32bytes(const uint8_t* p,size_t n){uint32_t c=0xFFFFFFFFUL;for(size_t i=0;i<n;i++){c^=p[i];for(uint8_t b=0;b<8;b++)c=(c>>1)^((c&1)?0xEDB88320UL:0);}return ~c;}
 uint32_t calcConfigCrc(){return crc32bytes((const uint8_t*)&cfg,offsetof(Config,crc));}
-bool commitSettings(){bool ok=EEPROM.commit();if(ok)eepromCommits++;return ok;}
+bool eepromRetryPending=false;
+uint32_t eepromRetryAt=0;
+bool commitSettings(){bool ok=EEPROM.commit();if(ok){eepromCommits++;eepromRetryPending=false;}return ok;}
 void persist(){cfg.magic=CFG_MAGIC;cfg.version=CFG_VERSION;cfg.crc=calcConfigCrc();if(handlingHttp){configSavePending=true;saveAt=millis();return;}EEPROM.put(0,cfg);commitSettings();saveAt=millis();}
 void defaults(){
   memset(&cfg,0,sizeof(cfg));cfg.magic=CFG_MAGIC;cfg.version=CFG_VERSION;
@@ -719,6 +721,13 @@ void loadEvening(){
     if(c.mode==0&&a<=evening.latest&&b>evening.latest){c.mode=2;configSavePending=true;}}
 }
 size_t projectOffset(){return eveningOffset()+sizeof(EveningSettings);}
+struct HaSettings{uint32_t magic;uint8_t enabled;char key[33];uint32_t crc;};
+HaSettings haSettings={};bool haSavePending=false,haSeen=false;uint32_t haLastSeen=0;
+const uint32_t HA_MAGIC=0x48413131UL;
+size_t haOffset(){return projectOffset()+sizeof(ProjectProfile);}
+bool validHaKey(const char* key){if(key[32]!=0)return false;for(uint8_t i=0;i<32;i++)if(!((key[i]>='0'&&key[i]<='9')||(key[i]>='a'&&key[i]<='f')))return false;return true;}
+void loadHa(){HaSettings x;EEPROM.get(haOffset(),x);if(!freshConfig&&x.magic==HA_MAGIC&&x.enabled<=1&&validHaKey(x.key)&&x.crc==crc32bytes((const uint8_t*)&x,offsetof(HaSettings,crc)))haSettings=x;}
+
 bool projectTextValid(const char* v,size_t n){const char* end=(const char*)memchr(v,0,n);if(!end)return false;for(const char* p=v;p<end;p++)if((uint8_t)*p<32)return false;return true;}
 bool validProject(const ProjectProfile& p){
   if(p.magic!=PROJECT_MAGIC||p.hidden>255||p.channels>3||p.plants>1||p.icon>11||p.channelIcons[0]>11||p.channelIcons[1]>11||p.wide>15||p.crc!=crc32bytes((const uint8_t*)&p,offsetof(ProjectProfile,crc)))return false;
@@ -730,7 +739,7 @@ bool validUserPrefs(const UserPrefs& p){return p.magic==USER_PREFS_MAGIC&&p.crc=
 void loadUserPrefs(){UserPrefs p;EEPROM.get(userPrefsOffset(),p);if(validUserPrefs(p))userPrefs=p;else{userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));prefsSavePending=true;}}
 
 
-static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)+sizeof(SpillSettings)+sizeof(EveningSettings)+sizeof(ProjectProfile)<=EEPROM_BYTES,"EEPROM settings overflow");
+static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)+sizeof(SpillSettings)+sizeof(EveningSettings)+sizeof(ProjectProfile)+sizeof(HaSettings)<=EEPROM_BYTES,"EEPROM settings overflow");
 void loadOledAdvancedSettings(){
   EEPROM.get(oledAdvancedOffset(),oledAdv);
   if(oledAdv.magic!=OLED_ADV_MAGIC||oledAdv.pageMode>3||oledAdv.rotateSeconds<4||oledAdv.rotateSeconds>30||oledAdv.sleepMinutes>120||oledAdv.nightEnabled>1||oledAdv.nightBrightness<1||oledAdv.nightStart>23||oledAdv.nightEnd>23){
@@ -1048,6 +1057,8 @@ bool parseTime(const String&s,uint8_t&h,uint8_t&m){
   return h<24&&m<60;
 }
 void flushPendingWebSettings(){
+  // Avoid EEPROM flash writes while the firmware updater owns flash.
+  if(otaBusy)return;
   bool dirty=false;
   if(configSavePending){cfg.magic=CFG_MAGIC;cfg.version=CFG_VERSION;cfg.crc=calcConfigCrc();EEPROM.put(0,cfg);configSavePending=false;dirty=true;}
   if(smartSavePending){smartCfg.magic=SMART_SETTINGS_MAGIC;EEPROM.put(smartSettingsOffset(),smartCfg);smartSavePending=false;dirty=true;}
@@ -1056,12 +1067,16 @@ void flushPendingWebSettings(){
   if(clockSavePending){clockCfg.magic=CLOCK_SETTINGS_MAGIC;EEPROM.put(clockSettingsOffset(),clockCfg);clockSavePending=false;dirty=true;}
   if(lightEstimateSavePending){lightEstimate.magic=LIGHT_ESTIMATE_MAGIC;EEPROM.put(lightEstimateOffset(),lightEstimate);lightEstimateSavePending=false;dirty=true;}
   if(projectSavePending){EEPROM.put(projectOffset(),project);projectSavePending=false;dirty=true;}
+  if(haSavePending){haSettings.magic=HA_MAGIC;haSettings.crc=crc32bytes((const uint8_t*)&haSettings,offsetof(HaSettings,crc));EEPROM.put(haOffset(),haSettings);haSavePending=false;dirty=true;}
   if(eveningSavePending){evening.crc=crc32bytes((const uint8_t*)&evening,offsetof(EveningSettings,crc));EEPROM.put(eveningOffset(),evening);eveningSavePending=false;dirty=true;}
   if(spillSavePending){spillCfg.crc=crc32bytes((const uint8_t*)&spillCfg,offsetof(SpillSettings,crc));EEPROM.put(spillOffset(),spillCfg);spillSavePending=false;dirty=true;}
   if(prefsSavePending){userPrefs.magic=USER_PREFS_MAGIC;userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));EEPROM.put(userPrefsOffset(),userPrefs);prefsSavePending=false;dirty=true;}
   if(oledSettingsDirty){oledCfg.magic=OLED_SETTINGS_MAGIC;EEPROM.put(sizeof(Config),oledCfg);oledSettingsDirty=false;dirty=true;}
   if(oledAdvancedDirty){oledAdv.magic=OLED_ADV_MAGIC;EEPROM.put(oledAdvancedOffset(),oledAdv);oledAdvancedDirty=false;dirty=true;}
-  if(dirty)commitSettings();
+  // ESP8266 EEPROM keeps its RAM buffer dirty when commit fails. Retry at a bounded rate.
+  if(dirty||(eepromRetryPending&&(uint32_t)(millis()-eepromRetryAt)>=5000UL)){
+    if(!commitSettings()){eepromRetryPending=true;eepromRetryAt=millis();Serial.println(F("EEPROM commit failed; retry scheduled"));}
+  }
 }
 
 extern const char WEB[] PROGMEM;
@@ -1269,8 +1284,42 @@ void historyApi(){
     snprintf(row,sizeof(row),"%s[%lu,%u,%d,%u,%u,%u]",i?",":"",(unsigned long)h.up,(unsigned)h.lux10,(int)h.temp10,(unsigned)h.humidity,(unsigned)h.pressure,(unsigned)h.mask);j+=row;
   }j+="]";server.send(200,"application/json; charset=utf-8",j);
 }
+void relayCommand(){statusCacheDirty=true;if(otaBusy||pendingReboot||factoryResetPending||networkTesting||networkRequested||offlineRequested){errorApi(409,"Контроллер занят");return;}int ch=server.arg("ch").toInt();if(ch<1||ch>2){errorApi(400,"Канал должен быть 1 или 2");return;}String action=server.arg("state");if(!channelEnabled(ch-1)&&action!="OFF"){errorApi(423,"Канал отключён администратором");return;}if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}accountRelays();if(action=="ON"&&relayCapReached(ch-1)){errorApi(409,"Суточный лимит достигнут");return;}long duration=0;if(server.hasArg("minutes")){String v=server.arg("minutes");duration=v.toInt();if(String(duration)!=v||duration<0||duration>120){errorApi(400,"Таймер 0–120 минут");return;}}setManualOverride(ch-1,action=="ON");manualTimerMs[ch-1]=0;if(action=="ON"&&duration){manualTimerAt[ch-1]=millis();manualTimerMs[ch-1]=(uint32_t)duration*60000UL;relayManualUntil[ch-1]=0;}setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(duration?"; по таймеру.":clockValid?"; до ближайшего события расписания.":"; без времени — до команды Авто."));}
+bool haAccess(){
+  if(!setupFinished||!stationReady()||!haSettings.enabled){errorApi(503,"Home Assistant disabled or network unavailable");return false;}
+  if(!validHaKey(haSettings.key)||server.header("X-Lunny-HA")!=haSettings.key){errorApi(403,"Invalid integration key");return false;}
+  return true;
+}
+void haConfig(){
+  if(!authorizeWeb())return;
+  if(server.method()==HTTP_POST){
+    if(server.header("X-Lunny-UI")!="1"){errorApi(403,"UI header required");return;}
+    if(otaBusy||pendingReboot||factoryResetPending){errorApi(409,"Контроллер занят");return;}
+    String enabled=server.arg("enabled"),key=server.arg("key");
+    if(enabled!="0"&&enabled!="1"){errorApi(400,"Неверное состояние");return;}
+    if(key.length()){if(key.length()!=32||!validHaKey(key.c_str())){errorApi(400,"Неверный ключ");return;}key.toCharArray(haSettings.key,sizeof(haSettings.key));}
+    if(enabled=="1"&&!validHaKey(haSettings.key)){errorApi(400,"Создайте ключ подключения");return;}
+    haSettings.enabled=enabled=="1";haSeen=false;haSavePending=true;statusCacheDirty=true;
+  }
+  char out[180];
+  snprintf(out,sizeof(out),"{\"enabled\":%s,\"key\":\"%s\",\"ready\":%s,\"seen\":%s,\"age\":%lu}",haSettings.enabled?"true":"false",validHaKey(haSettings.key)?haSettings.key:"",stationReady()?"true":"false",haSeen?"true":"false",(unsigned long)(haSeen?(millis()-haLastSeen)/1000UL:0));
+  server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
+}
+void haStatus(){
+  if(!haAccess())return;
+  if(otaBusy||pendingReboot||factoryResetPending){errorApi(503,"Controller busy");return;}
+  if(server.arg("test")!="1"){haSeen=true;haLastSeen=millis();}
+  char out[640];
+  int n=snprintf(out,sizeof(out),"{\"id\":\"%06lx\",\"api\":1,\"lux\":%.1f,\"luxValid\":%s,\"windowLux\":%.1f,\"windowValid\":%s,\"temperature\":%.1f,\"humidity\":%.1f,\"ahtValid\":%s,\"pressure\":%.1f,\"bmpValid\":%s,\"r1\":%s,\"r2\":%s,\"enabled1\":%s,\"enabled2\":%s,\"manual1\":%s,\"manual2\":%s,\"paused\":%s,\"used1\":%lu,\"used2\":%lu,\"rssi\":%d,\"heap\":%u,\"uptime\":%lu}",
+    (unsigned long)ESP.getChipId(),luxValid?luxNow:0.0f,sensorOK&&luxValid?"true":"false",windowLightValid&&luxValid?windowLight:0.0f,windowLightValid&&luxValid?"true":"false",ahtDataValid?airTempC:0.0f,ahtDataValid?airHumidity:0.0f,ahtOK&&ahtDataValid?"true":"false",bmpDataValid?pressureHpa:0.0f,bmpOK&&bmpDataValid?"true":"false",relayState[0]?"true":"false",relayState[1]?"true":"false",channelEnabled(0)?"true":"false",channelEnabled(1)?"true":"false",relayManual[0]?"true":"false",relayManual[1]?"true":"false",allLightsPaused?"true":"false",(unsigned long)(smartCfg.dailySeconds[0]/60UL),(unsigned long)(smartCfg.dailySeconds[1]/60UL),WiFi.RSSI(),(unsigned)ESP.getFreeHeap(),(unsigned long)uptimeSeconds);
+  if(n<0||n>=(int)sizeof(out)){errorApi(503,"Status overflow");return;}
+  server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
+}
+void haRelay(){if(!haAccess())return;if(lightTestActive()){errorApi(409,"Light test active");return;}relayCommand();}
 void setupApi(){
  setupRoutes();
+ server.on("/api/ha/config",HTTP_GET,haConfig);server.on("/api/ha/config",HTTP_POST,haConfig);
+ server.on("/api/ha/status",HTTP_GET,haStatus);server.on("/api/ha/relay",HTTP_POST,haRelay);
  server.on("/api/project",HTTP_GET,projectApi);server.on("/api/project",HTTP_POST,projectApi);
  server.on("/api/light-test",HTTP_GET,lightTestApi);server.on("/api/light-test",HTTP_POST,lightTestApi);
  server.on("/api/history",HTTP_GET,historyApi);
@@ -1403,7 +1452,7 @@ void setupApi(){
    server.send(200,"text/plain; charset=utf-8","Расписание и параметры досвета приняты вместе.");
  });
  server.on("/api/channel",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")){errorApi(400,"Проверьте канал и дни недели");return;}ChannelConfig&c=cfg.channels[ch-1];uint8_t sh,sm,eh,em;if(!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)){errorApi(400,"Неверное расписание");return;}if(c.mode==2&&((uint16_t)sh*60U+sm>evening.latest||(uint16_t)eh*60U+em<=evening.latest)){errorApi(400,"Интервал должен включать крайнее время досвета");return;}c.startHour=sh;c.startMinute=sm;c.endHour=eh;c.endMinute=em;weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Время и дни расписания сохранены.");});
-server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();if(ch<1||ch>2){errorApi(400,"Канал должен быть 1 или 2");return;}String action=server.arg("state");if(!channelEnabled(ch-1)&&action!="OFF"){errorApi(423,"Канал отключён администратором");return;}if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}accountRelays();if(action=="ON"&&relayCapReached(ch-1)){errorApi(409,"Суточный лимит достигнут");return;}long duration=0;if(server.hasArg("minutes")){String v=server.arg("minutes");duration=v.toInt();if(String(duration)!=v||duration<0||duration>120){errorApi(400,"Таймер 0–120 минут");return;}}setManualOverride(ch-1,action=="ON");manualTimerMs[ch-1]=0;if(action=="ON"&&duration){manualTimerAt[ch-1]=millis();manualTimerMs[ch-1]=(uint32_t)duration*60000UL;relayManualUntil[ch-1]=0;}setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(duration?"; по таймеру.":clockValid?"; до ближайшего события расписания.":"; без времени — до команды Авто."));});
+ server.on("/api/relay",HTTP_POST,[]{if(authorizeWeb())relayCommand();});
  server.on("/api/clockmode",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String v=server.arg("mode");if(v!="0"&&v!="1"&&v!="2"&&v!="3"){errorApi(400,"Выберите источник времени");return;}clockCfg.mode=v.toInt();saveClockSettings();clockModePending=true;server.send(200,"text/plain; charset=utf-8","Источник времени сохранён.");});
  server.on("/api/timezone",HTTP_POST,[]{statusCacheDirty=true;
   if(!authorizeWeb())return;
@@ -1436,6 +1485,13 @@ server.on("/api/relay",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())ret
 }
 
 
+bool probeI2C(uint8_t address){Wire.beginTransmission(address);return Wire.endTransmission()==0;}
+bool beginBmpSafe(){
+  bmpAddress=0;
+  if(probeI2C(0x76)&&bmp280.begin(0x76)){bmpAddress=0x76;return true;}
+  if(probeI2C(0x77)&&bmp280.begin(0x77)){bmpAddress=0x77;return true;}
+  return false;
+}
 void setup(){
   Serial.begin(115200);
   digitalWrite(RELAY1_PIN,RELAY_OFF);digitalWrite(RELAY2_PIN,RELAY_OFF);pinMode(RELAY1_PIN,OUTPUT);pinMode(RELAY2_PIN,OUTPUT);allOff();
@@ -1450,9 +1506,8 @@ void setup(){
   if(oledOK){oled.ssd1306_command(SSD1306_SETCONTRAST);oled.ssd1306_command(oledCfg.brightness);oledLastActivity=millis();}
   // Probe I2C addresses before slower driver initialization on a bare board.
   Wire.beginTransmission(0x23);sensorOK=Wire.endTransmission()==0 && lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
-  Wire.beginTransmission(0x38);ahtOK=Wire.endTransmission()==0 && aht20.begin(&Wire);
-  Wire.beginTransmission(0x76);bmpOK=Wire.endTransmission()==0 && bmp280.begin(0x76);
-  if(!bmpOK){Wire.beginTransmission(0x77);bmpOK=Wire.endTransmission()==0 && bmp280.begin(0x77);}
+  ahtOK=probeI2C(0x38)&&lunnyAhtBegin(Wire);
+  bmpOK=beginBmpSafe();
   climateValid=false;climateAt=0;
   Wire.beginTransmission(0x68);rtcOK=Wire.endTransmission()==0 && rtc.begin();
   if(rtcOK){
@@ -1467,7 +1522,7 @@ void setup(){
   loadClockSettings();
   loadLightEstimateSettings();
   loadOledAdvancedSettings();oledPage=0;oledPageAt=millis();
-  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();if(oledOK&&oledCfg.splash)drawOledSplash();configureTime();connectWiFi();
+  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();loadHa();if(oledOK&&oledCfg.splash)drawOledSplash();configureTime();connectWiFi();
   setupApi();
   refreshRtcCache();
   minFreeHeap=ESP.getFreeHeap();
@@ -1475,16 +1530,15 @@ void setup(){
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v19.0.3 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v19.0.4 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
-bool probeI2C(uint8_t address){Wire.beginTransmission(address);return Wire.endTransmission()==0;}
 void recoverSensors(uint32_t now){
   if(otaBusy||now-sensorRetryAt<5000UL)return;
   sensorRetryAt=now;
   switch(sensorRetryIndex++%5){
     case 0: if(sensorOK&&!probeI2C(0x23)){sensorOK=false;luxValid=false;}if(!sensorOK&&probeI2C(0x23)){sensorOK=lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);luxValid=false;}if(sensorOK)seenSensors|=1;break;
-    case 1: if(ahtOK&&!probeI2C(0x38)){ahtOK=false;ahtDataValid=false;}if(!ahtOK&&probeI2C(0x38))ahtOK=aht20.begin(&Wire);if(ahtOK)seenSensors|=2;break;
-    case 2: if(bmpOK&&!probeI2C(0x76)&&!probeI2C(0x77)){bmpOK=false;bmpDataValid=false;}if(!bmpOK){if(probeI2C(0x76))bmpOK=bmp280.begin(0x76);if(!bmpOK&&probeI2C(0x77))bmpOK=bmp280.begin(0x77);}if(bmpOK)seenSensors|=4;break;
+    case 1: if(ahtOK&&!probeI2C(0x38)){ahtOK=false;ahtDataValid=false;}if(!ahtOK&&probeI2C(0x38))ahtOK=lunnyAhtBegin(Wire);if(ahtOK)seenSensors|=2;break;
+    case 2: if(bmpOK&&(!bmpAddress||!probeI2C(bmpAddress))){bmpOK=false;bmpDataValid=false;}if(!bmpOK)bmpOK=beginBmpSafe();if(bmpOK)seenSensors|=4;break;
     case 3: if(rtcOK&&!probeI2C(0x68)){rtcOK=false;rtcTimeValid=false;rtcCacheAt=0;}if(!rtcOK&&probeI2C(0x68)){rtcOK=rtc.begin();rtcCacheAt=0;}if(rtcOK)seenSensors|=8;break;
     case 4: if(!oledOK&&oledSizeChoice()!=2)initOLED();if(oledOK)seenSensors|=16;break;
   }
@@ -1548,12 +1602,14 @@ void loop(){
       else {luxValid=false;sensorReadErrors++;}
     }else {luxValid=false;}
     if((ahtOK||bmpOK) && (!climateAt || now-climateAt>=2000UL)){
-      climateAt=now;bool ahtReadOK=false,bmpReadOK=false;
-      if(ahtOK&&!probeI2C(0x38)){ahtOK=false;ahtDataValid=false;}if(ahtOK){ahtDataValid=false;sensors_event_t humidityEvent,tempEvent;aht20.getEvent(&humidityEvent,&tempEvent);
-        if(isfinite(tempEvent.temperature)&&tempEvent.temperature>-40&&tempEvent.temperature<85&&isfinite(humidityEvent.relative_humidity)&&humidityEvent.relative_humidity>=0&&humidityEvent.relative_humidity<=100){airTempC=constrain(tempEvent.temperature+userPrefs.temp10/10.0f,-40.0f,85.0f);airHumidity=constrain(humidityEvent.relative_humidity+userPrefs.humidity10/10.0f,0.0f,100.0f);ahtReadOK=true;ahtDataValid=true;}}
-      if(bmpOK&&!probeI2C(0x76)&&!probeI2C(0x77)){bmpOK=false;bmpDataValid=false;}if(bmpOK){bmpDataValid=false;float t=bmp280.readTemperature();float pressure=bmp280.readPressure()/100.0f;
-        if(isfinite(t)&&t>-40&&t<85&&isfinite(pressure)&&pressure>=300&&pressure<=1100){pressureHpa=constrain(pressure+userPrefs.pressure10/10.0f,300.0f,1100.0f);bmpReadOK=true;bmpDataValid=true;}}
-      climateValid=(ahtOK?ahtReadOK:true)&&(bmpOK?bmpReadOK:true);
+      climateAt=now;
+      if(ahtOK){
+        ahtDataValid=false;float t,h;
+        if(!lunnyAhtRead(Wire,t,h))ahtOK=false;
+        else if(isfinite(t)&&t>-40&&t<85&&isfinite(h)&&h>=0&&h<=100){airTempC=constrain(t+userPrefs.temp10/10.0f,-40.0f,85.0f);airHumidity=constrain(h+userPrefs.humidity10/10.0f,0.0f,100.0f);ahtDataValid=true;}
+      }
+      if(bmpOK&&(!bmpAddress||!probeI2C(bmpAddress))){bmpOK=false;bmpDataValid=false;}if(bmpOK){bmpDataValid=false;float t=bmp280.readTemperature();float pressure=bmp280.readPressure()/100.0f;
+        if(isfinite(t)&&t>-40&&t<85&&isfinite(pressure)&&pressure>=300&&pressure<=1100){pressureHpa=constrain(pressure+userPrefs.pressure10/10.0f,300.0f,1100.0f);bmpDataValid=true;}}
     }
   }
   // A frozen/unresponsive sensor must not leave its last value trusted forever.
@@ -1563,6 +1619,7 @@ void loop(){
   updateDose();if(now-automationAt>=AUTOMATION_INTERVAL_MS){automationAt=now;automation();}
   if(!lastDosePersistAt)lastDosePersistAt=now;if(now-lastDosePersistAt>=900000UL){lastDosePersistAt=now;configSavePending=true;smartSavePending=true;}
   recoverSensors(now);
+  climateValid=(ahtOK||bmpOK)&&(!ahtOK||ahtDataValid)&&(!bmpOK||bmpDataValid);
   // Update the selected OLED page while awake; sleep and rotation are handled above.
   // A 2-second refresh is sufficient for minute-resolution time/IP/countdown.
   if(now-oledAt>=(oledVisiblePage()==0?1000UL:2000UL)){oledAt=now;updateOLED();}

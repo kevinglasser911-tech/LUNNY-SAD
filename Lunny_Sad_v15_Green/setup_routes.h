@@ -9,13 +9,13 @@ bool setupKeyOK(){
 }
 void setupJson(const String &s){server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",s);}
 void setupRoutes(){
-  server.collectHeaders("X-Lunny-Key","X-Firmware-Size","Accept-Encoding");
+  server.collectHeaders("X-Lunny-Key","X-Firmware-Size","Accept-Encoding","X-Lunny-HA","X-Lunny-UI");
   server.on("/setup",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");sendHtmlPage(1);});
   server.on("/update",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Location","/setup");server.send(302,"text/plain","Setup");return;}server.sendHeader("Cache-Control","no-store");sendHtmlPage(2);});
   server.on("/service",HTTP_GET,[]{server.sendHeader("Location","/update");server.send(302,"text/plain","Update");});
   server.on("/api/setup/status",HTTP_GET,[]{
     if(!setupKeyOK())return;
-    String s=F("{\"version\":\"19.0.3-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"result\":\"");s+=networkResult;s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"station\":");s+=stationReady()?"true":"false";s+=F(",\"rtc\":");s+=clockValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"bench\":");s+=BENCH_OPEN_ACCESS?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
+    String s=F("{\"version\":\"19.0.4-beta\",\"state\":\"");s+=escJson(setupMessage.c_str());s+=F("\",\"result\":\"");s+=networkResult;s+=F("\",\"ip\":\"");s+=currentIp();s+=F("\",\"ap\":\"");s+=apActive?cfg.apSsid:"OFF";s+=F("\",\"testing\":");s+=networkTesting||networkRequested?"true":"false";s+=F(",\"station\":");s+=stationReady()?"true":"false";s+=F(",\"rtc\":");s+=clockValid?"true":"false";s+=F(",\"rtcFound\":");s+=rtcOK?"true":"false";s+=F(",\"bh1750\":");s+=sensorOK?"true":"false";s+=F(",\"aht20\":");s+=ahtOK?"true":"false";s+=F(",\"bmp280\":");s+=bmpOK?"true":"false";s+=F(",\"oled\":");s+=oledOK?"true":"false";s+=F(",\"internet\":");s+=internetAvailable?"true":"false";s+=F(",\"bench\":");s+=BENCH_OPEN_ACCESS?"true":"false";s+=F(",\"finished\":");s+=setupFinished?"true":"false";s+=F(",\"free\":");s+=ESP.getFreeSketchSpace();s+="}";setupJson(s);
   });
   server.on("/api/setup/scan",HTTP_POST,[]{if(!setupKeyOK())return;if(networkTesting||networkRequested||offlineRequested||otaBusy){errorApi(409,"Контроллер занят");return;}scanRequested=true;setupJson("{\"ok\":true}");});
   server.on("/api/setup/networks",HTTP_GET,[]{

@@ -6,10 +6,20 @@ on:
     paths:
       - 'Lunny_Sad_v15_Green/**'
       - '.github/workflows/build.yml'
+      - 'tools/**'
+      - 'tests/**'
+      - 'web-installer/**'
+      - 'custom_components/**'
+      - 'hacs.json'
   pull_request:
     paths:
       - 'Lunny_Sad_v15_Green/**'
       - '.github/workflows/build.yml'
+      - 'tools/**'
+      - 'tests/**'
+      - 'web-installer/**'
+      - 'custom_components/**'
+      - 'hacs.json'
   workflow_dispatch:
 
 permissions:
@@ -17,10 +27,17 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Home Assistant package
+        run: |
+          python3 -m compileall -q custom_components/lunny_sad
+          python3 -m json.tool custom_components/lunny_sad/manifest.json >/dev/null
+          python3 -m json.tool hacs.json >/dev/null
+      - name: AHT sensor timeout and data regression tests
+        run: g++ -std=c++11 -Wall -Wextra -Werror tests/test_aht_safe.cpp -o /tmp/test_aht_safe && /tmp/test_aht_safe
       - uses: arduino/setup-arduino-cli@v2
         with:
           version: '1.2.2'
@@ -38,3 +55,23 @@ jobs:
         run: |
           test ! -f Lunny_Sad_v15_Green/wifi_config.h
           arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 --output-dir build Lunny_Sad_v15_Green
+      - name: Test candidate web interface without publishing
+        run: |
+          node web-installer/demo/test-simulator.js
+          node web-installer/demo/test-timeline.js Lunny_Sad_v15_Green/web_page.h
+          node web-installer/demo/test-ota-download.js Lunny_Sad_v15_Green/setup_page.h
+          mkdir -p site/firmware
+          cp web-installer/index.html web-installer/icon.svg web-installer/manifest.json site/
+          python3 web-installer/demo/build_demo.py Lunny_Sad_v15_Green/web_page.h site/demo
+          cp build/Lunny_Sad_v15_Green.ino.bin site/firmware/lunny-sad-esp8266.bin
+          python3 web-installer/prepare_download.py site
+          npm install --prefix "$RUNNER_TEMP/lunny-browser" playwright@1.51.1
+          "$RUNNER_TEMP/lunny-browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/lunny-browser/node_modules" node web-installer/demo/test-browser.js site
+      - name: Upload candidate firmware after checks
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lunny-sad-candidate-${{ github.sha }}
+          path: build/Lunny_Sad_v15_Green.ino.bin
+          if-no-files-found: error

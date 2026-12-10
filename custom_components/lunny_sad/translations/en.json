@@ -1,0 +1,21 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Lunny Sad",
+        "description": "Enable Home Assistant in controller settings. Enter the local IPv4 address and integration key.",
+        "data": {
+          "host": "Controller IP",
+          "key": "Integration key"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect. Check the IP, key and integration switch.",
+      "invalid_input": "Enter a local IPv4 address and a 32-character hexadecimal key."
+    },
+    "abort": {
+      "already_configured": "Device already configured"
+    }
+  }
+}
