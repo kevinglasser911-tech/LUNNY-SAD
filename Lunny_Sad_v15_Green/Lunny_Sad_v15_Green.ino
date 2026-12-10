@@ -1293,6 +1293,7 @@ bool haAccess(){
 void haConfig(){
   if(!authorizeWeb())return;
   if(server.method()==HTTP_POST){
+    if(server.header("X-Lunny-UI")!="1"){errorApi(403,"UI header required");return;}
     if(otaBusy||pendingReboot||factoryResetPending){errorApi(409,"Контроллер занят");return;}
     String enabled=server.arg("enabled"),key=server.arg("key");
     if(enabled!="0"&&enabled!="1"){errorApi(400,"Неверное состояние");return;}

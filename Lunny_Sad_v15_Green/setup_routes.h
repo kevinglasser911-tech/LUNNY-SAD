@@ -9,7 +9,7 @@ bool setupKeyOK(){
 }
 void setupJson(const String &s){server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",s);}
 void setupRoutes(){
-  server.collectHeaders("X-Lunny-Key","X-Firmware-Size","Accept-Encoding","X-Lunny-HA");
+  server.collectHeaders("X-Lunny-Key","X-Firmware-Size","Accept-Encoding","X-Lunny-HA","X-Lunny-UI");
   server.on("/setup",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");sendHtmlPage(1);});
   server.on("/update",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Location","/setup");server.send(302,"text/plain","Setup");return;}server.sendHeader("Cache-Control","no-store");sendHtmlPage(2);});
   server.on("/service",HTTP_GET,[]{server.sendHeader("Location","/update");server.send(302,"text/plain","Update");});
