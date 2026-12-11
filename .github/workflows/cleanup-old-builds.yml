@@ -7,29 +7,83 @@ on:
 permissions:
   actions: write
   contents: read
+concurrency:
+  group: lunny-sad-archive-cleanup
+  cancel-in-progress: false
 jobs:
   cleanup:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - name: Verify published v17.3 and delete only inventoried obsolete artifacts
+      - name: Verify retained recovery archives and remove explicitly inventoried duplicates
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          keep=48188475765
-          conclusion="$(gh api "repos/$GH_REPO/actions/runs/$keep" --jq .conclusion)"
-          test "$conclusion" = success
-          gh api "repos/$GH_REPO/actions/runs/$keep/artifacts" --jq '.artifacts[] | select(.name=="LUNNY-SAD-web-installer") | .id' | grep -qx 16230381396
-          for id in 16229802083 16229013544 16228890051 16227276898 16227266136 16227050606 16226953861 16226724232 16226657946 16226109063 16225856377 16225637528 16225599499 16225138130 16225010158 16224824008 16224686040 16224566407 16224315551 16224246967 16224244804 16224135712 16224045813 16223737197 16223144436 16221850726 16221113984; do
+          # Never remove the last two published stable installer bundles.
+          for pair in "48867100420 16564758636" "48863853232 16564348648" "48868956299 16565797888"; do
+            read -r run id <<< "$pair"
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .conclusion)" = success
+            obj="$(gh api "repos/$GH_REPO/actions/artifacts/$id")"
+            test "$(jq -r '.workflow_run.id' <<< "$obj")" = "$run"
+            test "$(jq -r '.expired' <<< "$obj")" = false
+          done
+          # The list is a frozen inventory, not a wildcard search. Newer runs,
+          # current Pages deployment, release candidates and source history remain safe.
+          deleted=0
+          while read -r id run name; do
+            case "$id" in 16565895829|16565797888|16564758636|16564348648) echo "Protected artifact"; exit 1 ;; esac
             if ! obj="$(gh api "repos/$GH_REPO/actions/artifacts/$id" 2>/dev/null)"; then
               echo "Artifact $id absent or unavailable; not deleting"; continue
             fi
-            name="$(jq -r .name <<<"$obj")"
-            run="$(jq -r .workflow_run.id <<<"$obj")"
-            case "$name" in LUNNY-SAD-ESP8266|LUNNY-SAD-web-installer|github-pages) ;; *) echo "Unexpected artifact $id"; exit 1 ;; esac
-            test "$run" != "$keep"
+            test "$(jq -r '.workflow_run.id' <<< "$obj")" = "$run"
+            test "$(jq -r '.name' <<< "$obj")" = "$name"
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .status)" = completed
             gh api --method DELETE "repos/$GH_REPO/actions/artifacts/$id"
+            deleted=$((deleted+1))
             echo "Deleted obsolete artifact $id ($name)"
-          done
+          done <<'INVENTORY'
+          16565382323 48866201849 lunny-sad-candidate-6f0ce9cd1fe1b1f6091067f31ab5356145ef6d7d
+          16565061542 48863678090 lunny-sad-candidate-3028e421e2676185e965685d2ad9c95ffb8950f7
+          16564846168 48863371701 lunny-sad-candidate-7af6e1469a7e73a2d34e13302d290143f4419533
+          16563842775 48863853232 github-pages
+          16563582765 48862041087 github-pages
+          16563428025 48862041087 LUNNY-SAD-web-installer
+          16562925856 48861197395 lunny-sad-candidate-cfb22c3c635ddcebba71a4bc33fef4005a0a79c6
+          16562096612 48858358169 lunny-sad-candidate-c717d0f46b609e03af6cc0c542227b985be1f75f
+          16561697956 48858674887 LUNNY-SAD-web-installer
+          16561673071 48858674887 github-pages
+          16559884907 48856414435 LUNNY-SAD-web-installer
+          16559834155 48855846208 lunny-sad-candidate-a6044697b344a62c64e7a52ff1fba2371a1f7499
+          16559719840 48856414435 github-pages
+          16559610464 48851424567 lunny-sad-candidate-e41c6521dfaef9f5525b74d7e1959dfe12fc12e4
+          16558576887 48851374804 lunny-sad-candidate-f5f929dc1930eb7fa4f87f2cb7e95a0b7878f291
+          16557747088 48851435272 github-pages
+          16557747084 48851435272 LUNNY-SAD-web-installer
+          16556166945 48846250069 lunny-sad-candidate-4e13a4c511370067e47738fe22e2e2bf1f69ddfd
+          16462107507 48658524255 LUNNY-SAD-web-installer
+          16460892806 48658524255 github-pages
+          16460668516 48657031113 lunny-sad-candidate-e90e6ba75660b646ce441dc2d1283f3e3938c001
+          16459846110 48653432672 lunny-sad-candidate-cfda3ff3e55b40b9d988fb8c915a71b81cd12def
+          16459123339 48653452904 LUNNY-SAD-web-installer
+          16458921118 48650946246 lunny-sad-candidate-27cc3404fe1dc787c4e79b1e9aaa025a17ac584b
+          16458828540 48653452904 github-pages
+          16457808067 48652382292 lunny-sad-candidate-c1c1ac6d923a7bd218870f29d560c49a1625ebc7
+          16457588551 48653396498 lunny-sad-candidate-a5bccfa522073b9d6e2688cd2e352429d600a3be
+          16450032635 48633745591 LUNNY-SAD-web-installer
+          16449377140 48632574838 LUNNY-SAD-web-installer
+          16447232341 48630490134 LUNNY-SAD-web-installer
+          16446309845 48630192633 LUNNY-SAD-web-installer
+          16276126721 48289660712 LUNNY-SAD-web-installer
+          16274591388 48285414273 LUNNY-SAD-web-installer
+          16273738205 48286220920 LUNNY-SAD-web-installer
+          16273695095 48283076765 LUNNY-SAD-web-installer
+          16271319601 48283883876 LUNNY-SAD-web-installer
+          16264410446 48262432969 LUNNY-SAD-web-installer
+          16259610562 48250795293 LUNNY-SAD-web-installer
+          16258943712 48253570945 LUNNY-SAD-web-installer
+          16253287904 48239858450 LUNNY-SAD-web-installer
+          16230381396 48188475765 LUNNY-SAD-web-installer
+          INVENTORY
+          echo "Deleted $deleted obsolete archives; protected 19.0.9 and 19.0.10 published archives and 19.0.11 candidate."
