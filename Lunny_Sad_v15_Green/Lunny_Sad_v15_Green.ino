@@ -285,6 +285,7 @@ bool pendingClockSet=false;
 DateTime pendingClockValue(2000,1,1,0,0,0);
 bool pendingReboot=false;
 unsigned long pendingRebootAt=0;
+uint32_t bootSession=0;
 bool automationPending=false;
 bool handlingHttp=false;
 bool configSavePending=false,smartSavePending=false,weeklySavePending=false;
@@ -1531,6 +1532,7 @@ bool beginBmpSafe(){
   return false;
 }
 void setup(){
+  bootSession=ESP.random();if(!bootSession)bootSession=1;
   Serial.begin(115200);
   digitalWrite(RELAY1_PIN,RELAY_OFF);digitalWrite(RELAY2_PIN,RELAY_OFF);pinMode(RELAY1_PIN,OUTPUT);pinMode(RELAY2_PIN,OUTPUT);allOff();
   loadConfig();
@@ -1567,7 +1569,7 @@ void setup(){
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v19.0.10 / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v19.0.11 / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 void recoverSensors(uint32_t now){
   if(otaBusy||now-sensorRetryAt<5000UL)return;

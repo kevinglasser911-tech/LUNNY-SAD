@@ -1,0 +1,31 @@
+'use strict';
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const src=fs.readFileSync(process.argv[2],'utf8');
+const parts=src.slice(src.indexOf('function versionParts('),src.indexOf("$('check').onclick="));
+const start=src.indexOf('function firmwareVersionFromName('),end=src.indexOf('status();\nlet themePolling',start);
+assert(start>=0&&end>start);
+const nodes={otaRetry:{},otaHome:{},progress:{removeAttribute(){}},otaStatus:{},version:{}};
+let clock=0,redirect='',responses=[],calls=0;
+const api=new Function('$','controls','key','fetch','AbortController','setTimeout','clearTimeout','Date','location','syncSharedTheme','uploading','currentVersion','currentBoot',parts+src.slice(start,end)+';return {firmwareVersionFromName,otaOutcome,beginOtaVerification}');
+const test=api(id=>nodes[id],()=>{},()=>'bench',async()=>{calls++;let r=responses.shift();if(!r)throw Error('offline');return {ok:true,json:async()=>r}},AbortController,(fn,ms)=>{if(ms!==3500){clock+=ms;queueMicrotask(fn)}return 1},()=>{}, {now:()=>clock},{replace:url=>{redirect=url}},()=>{},false,'19.0.11',41);
+const attempt={version:'19.0.11',boot:41,expected:'19.0.12',ack:true};
+const state=(version,boot,finished=true)=>({version,boot,finished});
+assert.equal(test.firmwareVersionFromName('lunny-sad-esp8266-v19.0.12.bin'),'19.0.12');
+assert.equal(test.firmwareVersionFromName('lunny-sad-esp8266-v19.0.12-beta (1).bin'),'19.0.12 beta');
+assert.equal(test.firmwareVersionFromName('firmware.bin'),null);
+assert.equal(test.otaOutcome(attempt,state('19.0.11',41)),'waiting');
+assert.equal(test.otaOutcome(attempt,state('19.0.12',42,false)),'waiting');
+assert.equal(test.otaOutcome(attempt,state('19.0.12',42)),'success');
+assert.equal(test.otaOutcome(attempt,state('19.0.11',42)),'mismatch');
+assert.equal(test.otaOutcome({...attempt,expected:'19.0.11'},state('19.0.11',42)),'success');
+assert.equal(test.otaOutcome({...attempt,expected:'19.0.11',ack:false},state('19.0.11',42)),'unconfirmed');
+assert.equal(test.otaOutcome({...attempt,expected:null,ack:false},state('19.0.12',42)),'unconfirmed');
+assert.equal(test.otaOutcome({...attempt,ack:false},state('19.0.12',42)),'success');
+async function main(){
+ responses=[state('19.0.11',41),null,state('19.0.12',42)];
+ await test.beginOtaVerification(attempt);assert.equal(calls,3);assert.equal(redirect,'/?updated=19.0.12#home');assert.equal(nodes.progress.value,100);assert.match(nodes.otaStatus.textContent,/успешно установлено/);
+ redirect='';responses=[state('19.0.11',42)];await test.beginOtaVerification(attempt);assert.equal(redirect,'');assert.match(nodes.otaStatus.textContent,/не подтверждено/);assert.equal(nodes.otaRetry.hidden,false);
+ redirect='';responses=[];await test.beginOtaVerification(attempt);assert.equal(redirect,'');assert.match(nodes.otaStatus.textContent,/не удалось подтвердить/);assert.equal(nodes.otaRetry.hidden,false);
+ console.log('OTA completion: reboot, matching version, lost acknowledgement, mismatch and timeout passed');
+}
+main().catch(e=>{console.error(e);process.exitCode=1});
