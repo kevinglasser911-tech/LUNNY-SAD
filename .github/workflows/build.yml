@@ -37,6 +37,8 @@ jobs:
           python3 -m compileall -q custom_components/lunny_sad
           python3 -m json.tool custom_components/lunny_sad/manifest.json >/dev/null
           python3 -m json.tool hacs.json >/dev/null
+      - name: Bounded JSON writer regression tests
+        run: g++ -std=c++11 -Wall -Wextra -Werror tests/test_json_stream.cpp -o /tmp/test_json_stream && /tmp/test_json_stream
       - name: Heap monitor regression tests
         run: g++ -std=c++11 -Wall -Wextra -Werror tests/test_heap_monitor.cpp -o /tmp/test_heap_monitor && /tmp/test_heap_monitor
       - name: AHT sensor timeout and data regression tests
