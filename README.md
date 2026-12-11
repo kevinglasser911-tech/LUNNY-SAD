@@ -7,7 +7,7 @@
 Контроллер домашней оранжереи на NodeMCU ESP8266. Управляет двумя фитолампами, приблизительно оценивает световую норму растений и показывает микроклимат. Всё управление — в браузере телефона или компьютера, без облака и отдельного приложения.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Версия-v19.0.8_beta-357b54?style=flat-square" alt="v19.0.8 beta">
+  <img src="https://img.shields.io/badge/Версия-v19.0.9_beta-357b54?style=flat-square" alt="v19.0.9 beta">
   <img src="https://img.shields.io/badge/Плата-ESP8266-344b56?style=flat-square" alt="ESP8266">
   <a href="https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/workflows/web-installer.yml"><img src="https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/workflows/web-installer.yml/badge.svg" alt="Сборка и публикация"></a>
 </p>
@@ -144,7 +144,7 @@
 
 ### Альтернативная установка через ESP Tool
 
-1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v19.0.8-beta.bin`.
+1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v19.0.9-beta.bin`.
 2. Откройте [официальный ESP Tool](https://espressif.github.io/esptool-js/) на компьютере в Chrome или Edge. Подключите плату по USB с отключённой силовой нагрузкой.
 3. Выберите скорость 115200, нажмите Connect и выберите COM-порт. Проверьте, что определён ESP8266.
 4. В Program выберите BIN, укажите Flash Address `0x0000`. Оставьте параметры Flash без изменения (Keep, если доступны); для сохранения настроек не включайте Erase all.
@@ -254,3 +254,5 @@ BH1750, AHT20, BMP280, DS3231 и SSD1306 подключаются паралле
 Локальная интеграция через HACS без MQTT: [инструкция на русском](docs/HOME_ASSISTANT_RU.md). Требуется совместимая прошивка с включённым API Home Assistant.
 
 Для управления вне домашней сети: [защищённый удалённый доступ через Home Assistant](docs/HOME_ASSISTANT_RU.md#удалённое-управление-телефон-вне-домашней-сети). VPN работает на сервере HA; ESP8266 не публикуется в интернет.
+
+Основные показания на главном экране сопровождаются простыми актуальными подписями. В разделе «Система» показано состояние оборудования, а подробные счётчики, калибровка и обслуживание открываются отдельно.
