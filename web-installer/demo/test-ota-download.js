@@ -32,6 +32,11 @@ async function main(){
  data=manifest('19.0.9 beta');await nodes.check.onclick();
  assert.equal(nodes.release.textContent,'На сайте более ранняя версия · 19.0.9 beta');
  assert.equal(nodes.releaseBin.hidden,true);
+ const current=makeApi('19.0.10');data=manifest('19.0.10');await nodes.check.onclick();
+ assert.equal(nodes.release.textContent,'У вас актуальная версия · 19.0.10');assert.equal(nodes.releaseBin.hidden,true);
+ const previous=makeApi('19.0.9');await nodes.check.onclick();
+ assert.equal(previous.compareVersion('19.0.10','19.0.9'),1);
+ assert.equal(nodes.releaseBin.download,'lunny-sad-esp8266-v19.0.10.bin');
  console.log('OTA download names, beta-to-stable migration, current stable and no downgrade passed.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1});
