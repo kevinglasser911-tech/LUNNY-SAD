@@ -13,6 +13,7 @@
 #include <Wire.h>
 #include <BH1750.h>
 #include "aht_safe.h"
+#include "heap_monitor.h"
 #include <Adafruit_BMP280.h>
 #include <RTClib.h>
 #include <Adafruit_GFX.h>
@@ -249,7 +250,10 @@ uint8_t wifiRetryCount=0;
 String wifiLastError="";
 unsigned long sensorAt=0, lastSensorGoodAt=0, automationAt=0, oledAt=0, saveAt=0, doseAt=0, lastDosePersistAt=0, wifiRetryAt=0, ntpAttemptAt=0, ntpSuccessAt=0;
 uint32_t sensorReadErrors=0;
-uint32_t minFreeHeap=0xFFFFFFFFUL;
+uint32_t minFreeHeap=0xFFFFFFFFUL,heapSampleAt=0,heapSampleFree=0,heapSampleBlock=0;
+uint8_t heapSampleFrag=0;
+LunnyHeapMonitor heapMonitor;
+void sampleHeap(uint32_t now){heapSampleAt=now;heapSampleFree=ESP.getFreeHeap();heapSampleBlock=ESP.getMaxFreeBlockSize();heapSampleFrag=ESP.getHeapFragmentation();if(heapSampleFree<minFreeHeap)minFreeHeap=heapSampleFree;heapMonitor.sample(now,heapSampleFree,heapSampleBlock);}
 uint32_t loopMaxMs=0,loopStarted=0,wifiReconnects=0,eepromCommits=0,uptimeSeconds=0,uptimeAt=0;
 bool wifiEverConnected=false;
 uint32_t manualTimerAt[2]={0,0},manualTimerMs[2]={0,0};
@@ -1013,8 +1017,8 @@ void statusCacheRebuild(){
   statusAppend(",\"lampName1\":");statusAppendJsonString(userPrefs.lampNames[0]);statusAppend(",\"lampName2\":");statusAppendJsonString(userPrefs.lampNames[1]);
   statusAppend(",\"calLux\":%u,\"calTemp\":%.1f,\"calHumidity\":%.1f,\"calPressure\":%.1f",(unsigned)userPrefs.luxPercent,userPrefs.temp10/10.0,userPrefs.humidity10/10.0,userPrefs.pressure10/10.0);
   statusAppend(",\"resetReason\":");statusAppendJsonString(ESP.getResetReason().c_str());
-  statusAppend(",\"loopMax\":%lu,\"uptime\":%lu,\"wifiReconnects\":%lu,\"eepromCommits\":%lu,\"heapBlock\":%u,\"heapFrag\":%u,\"rssi\":%d,\"seenSensors\":%u,\"panelMask\":%u",(unsigned long)loopMaxMs,(unsigned long)uptimeSeconds,(unsigned long)wifiReconnects,(unsigned long)eepromCommits,(unsigned)ESP.getMaxFreeBlockSize(),(unsigned)ESP.getHeapFragmentation(),stationReady()?WiFi.RSSI():0,(unsigned)seenSensors,(unsigned)panelCfg.hiddenMask);
-  statusAppend(",\"freeHeap\":%u,\"minFreeHeap\":%lu,\"sensorAge\":%lu,\"sensorErrors\":%lu,\"count\":%u",(unsigned)ESP.getFreeHeap(),(unsigned long)minFreeHeap,(unsigned long)(lastSensorGoodAt?(millis()-lastSensorGoodAt)/1000UL:999999UL),(unsigned long)sensorReadErrors,(unsigned)cfg.plantCount);
+  statusAppend(",\"loopMax\":%lu,\"uptime\":%lu,\"wifiReconnects\":%lu,\"eepromCommits\":%lu,\"heapBlock\":%u,\"heapFrag\":%u,\"rssi\":%d,\"seenSensors\":%u,\"panelMask\":%u",(unsigned long)loopMaxMs,(unsigned long)uptimeSeconds,(unsigned long)wifiReconnects,(unsigned long)eepromCommits,(unsigned)heapSampleBlock,(unsigned)heapSampleFrag,stationReady()?WiFi.RSSI():0,(unsigned)seenSensors,(unsigned)panelCfg.hiddenMask);
+  statusAppend(",\"freeHeap\":%u,\"heapLevel\":%u,\"minFreeHeap\":%lu,\"sensorAge\":%lu,\"sensorErrors\":%lu,\"count\":%u",(unsigned)heapSampleFree,(unsigned)heapMonitor.level,(unsigned long)minFreeHeap,(unsigned long)(lastSensorGoodAt?(millis()-lastSensorGoodAt)/1000UL:999999UL),(unsigned long)sensorReadErrors,(unsigned)cfg.plantCount);
   statusAppend("}");
   if(statusJsonLength>=sizeof(statusJsonCache)-1)statusJsonLength=0;
   statusCacheAt=millis();
@@ -1260,11 +1264,27 @@ void eventTick(){
   uint8_t changed=mask^lastEventMask;lastEventMask=mask;
   for(uint8_t i=0;i<8;i++)if(changed&(1<<i))recordEvent(i*2+((mask&(1<<i))?1:0));
 }
+// Serialize the small journal/history arrays twice: exact Content-Length,
+// then bounded batches. No large temporary heap String is needed.
+template<typename Row>
+void streamRows(uint8_t count,Row format){
+  char row[80];size_t len=2;
+  for(uint8_t i=0;i<count;i++){int n=format(i,row,sizeof(row));if(n<0||n>=(int)sizeof(row)){errorApi(503,"JSON overflow");return;}len+=(size_t)n;}
+  server.setContentLength(len);server.send(200,"application/json; charset=utf-8","");
+  auto client=server.client();char batch[384];size_t used=1;batch[0]='[';
+  for(uint8_t i=0;i<count;i++){
+    int n=format(i,row,sizeof(row));
+    if(used+(size_t)n>=sizeof(batch)){if(client.write((const uint8_t*)batch,used)!=used)return;used=0;}
+    memcpy(batch+used,row,(size_t)n);used+=(size_t)n;
+  }
+  batch[used++]=']';client.write((const uint8_t*)batch,used);
+}
 void eventsApi(){
   if(!authorizeWeb())return;
-  String j; if(!j.reserve(1300)){errorApi(503,"Недостаточно памяти");return;}j="[";
-  for(uint8_t i=0;i<eventCount;i++){const EventRecord& e=events[(eventHead+23-i)%24];char row[64];snprintf(row,sizeof(row),"%s[%u,%lu,%lu]",i?",":"",(unsigned)e.code,(unsigned long)e.up,(unsigned long)e.epoch);j+=row;}
-  j+="]";server.send(200,"application/json; charset=utf-8",j);
+  streamRows(eventCount,[](uint8_t i,char* row,size_t cap){
+    const EventRecord& e=events[(eventHead+23-i)%24];
+    return snprintf(row,cap,"%s[%u,%lu,%lu]",i?",":"",(unsigned)e.code,(unsigned long)e.up,(unsigned long)e.epoch);
+  });
 }
 void historyTick(){
   if(!setupFinished||otaBusy)return;
@@ -1278,11 +1298,10 @@ void historyTick(){
 }
 void historyApi(){
   if(!authorizeWeb())return;
-  String j;if(!j.reserve(2400)){errorApi(503,"Недостаточно памяти");return;}j="[";
-  for(uint8_t i=0;i<historyCount;i++){
-    const HistorySample& h=history[(historyHead+48-historyCount+i)%48];char row[80];
-    snprintf(row,sizeof(row),"%s[%lu,%u,%d,%u,%u,%u]",i?",":"",(unsigned long)h.up,(unsigned)h.lux10,(int)h.temp10,(unsigned)h.humidity,(unsigned)h.pressure,(unsigned)h.mask);j+=row;
-  }j+="]";server.send(200,"application/json; charset=utf-8",j);
+  streamRows(historyCount,[](uint8_t i,char* row,size_t cap){
+    const HistorySample& h=history[(historyHead+48-historyCount+i)%48];
+    return snprintf(row,cap,"%s[%lu,%u,%d,%u,%u,%u]",i?",":"",(unsigned long)h.up,(unsigned)h.lux10,(int)h.temp10,(unsigned)h.humidity,(unsigned)h.pressure,(unsigned)h.mask);
+  });
 }
 void relayCommand(){statusCacheDirty=true;if(otaBusy||pendingReboot||factoryResetPending||networkTesting||networkRequested||offlineRequested){errorApi(409,"Контроллер занят");return;}String channelArg=server.arg("ch");if(channelArg!="1"&&channelArg!="2"){errorApi(400,"Канал должен быть 1 или 2");return;}int ch=channelArg.toInt();String action=server.arg("state");if(!channelEnabled(ch-1)&&action!="OFF"){errorApi(423,"Канал отключён администратором");return;}if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}accountRelays();if(action=="ON"&&relayCapReached(ch-1)){errorApi(409,"Суточный лимит достигнут");return;}long duration=0;if(server.hasArg("minutes")){String v=server.arg("minutes");duration=v.toInt();if(String(duration)!=v||duration<0||duration>120){errorApi(400,"Таймер 0–120 минут");return;}}setManualOverride(ch-1,action=="ON");manualTimerMs[ch-1]=0;if(action=="ON"&&duration){manualTimerAt[ch-1]=millis();manualTimerMs[ch-1]=(uint32_t)duration*60000UL;relayManualUntil[ch-1]=0;}setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(duration?"; по таймеру.":clockValid?"; до ближайшего события расписания.":"; без времени — до команды Авто."));}
 bool haAccess(){
@@ -1525,7 +1544,7 @@ void setup(){
   loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();loadHa();if(oledOK&&oledCfg.splash)drawOledSplash();configureTime();connectWiFi();
   setupApi();
   refreshRtcCache();
-  minFreeHeap=ESP.getFreeHeap();
+  sampleHeap(millis());
   statusCacheRebuild();
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
@@ -1553,7 +1572,7 @@ void loop(){
   if(factoryResetPending){allOff();for(size_t i=0;i<EEPROM_BYTES;i++)EEPROM.write(i,0xFF);if(commitSettings()){ESP.restart();return;}factoryResetPending=false;allLightsPaused=true;lightPause.pauseDate=0xFFFFFFFFUL;saveLightPause();}
   flushPendingWebSettings();
   unsigned long now=millis();
-  uint32_t heapNow=ESP.getFreeHeap();if(heapNow<minFreeHeap)minFreeHeap=heapNow;
+  if((uint32_t)(now-heapSampleAt)>=1000UL)sampleHeap(now);
   if(clockModePending){clockModePending=false;if(clockValid)seedSoftwareClock(cachedRtcNow);rtcCacheAt=0;checkNtp();refreshRtcCache();}
   if(pendingClockSet){
     pendingClockSet=false;
