@@ -69,6 +69,7 @@ jobs:
           node web-installer/demo/test-simulator.js
           node web-installer/demo/test-timeline.js Lunny_Sad_v15_Green/web_page.h
           node web-installer/demo/test-ota-download.js Lunny_Sad_v15_Green/setup_page.h
+          node web-installer/demo/test-ota-completion.js Lunny_Sad_v15_Green/setup_page.h
           mkdir -p site/firmware
           cp web-installer/index.html web-installer/icon.svg web-installer/manifest.json site/
           python3 web-installer/demo/build_demo.py Lunny_Sad_v15_Green/web_page.h site/demo

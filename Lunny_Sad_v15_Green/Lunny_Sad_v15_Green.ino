@@ -285,6 +285,7 @@ bool pendingClockSet=false;
 DateTime pendingClockValue(2000,1,1,0,0,0);
 bool pendingReboot=false;
 unsigned long pendingRebootAt=0;
+uint32_t bootSession=0;
 bool automationPending=false;
 bool handlingHttp=false;
 bool configSavePending=false,smartSavePending=false,weeklySavePending=false;
@@ -1531,6 +1532,7 @@ bool beginBmpSafe(){
   return false;
 }
 void setup(){
+  bootSession=ESP.random();if(!bootSession)bootSession=1;
   Serial.begin(115200);
   digitalWrite(RELAY1_PIN,RELAY_OFF);digitalWrite(RELAY2_PIN,RELAY_OFF);pinMode(RELAY1_PIN,OUTPUT);pinMode(RELAY2_PIN,OUTPUT);allOff();
   loadConfig();

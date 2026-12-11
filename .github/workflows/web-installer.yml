@@ -71,6 +71,7 @@ jobs:
           node web-installer/demo/test-simulator.js
           node web-installer/demo/test-timeline.js firmware-source/Lunny_Sad_v15_Green/web_page.h
           node web-installer/demo/test-ota-download.js firmware-source/Lunny_Sad_v15_Green/setup_page.h
+          node web-installer/demo/test-ota-completion.js firmware-source/Lunny_Sad_v15_Green/setup_page.h
           python3 web-installer/demo/build_demo.py firmware-source/Lunny_Sad_v15_Green/web_page.h site/demo
           cp "$RUNNER_TEMP/lunny-build/Lunny_Sad_v15_Green.ino.bin" site/firmware/lunny-sad-esp8266.bin
           python3 - <<'PY'

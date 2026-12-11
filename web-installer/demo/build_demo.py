@@ -83,6 +83,7 @@ replace("<script>\nconst $=id", '<script src="simulator.js"></script>\n<script>\
 # Ensure no external command or network endpoint remains in the generated page.
 assert not re.search(r'\bfetch\s*\(',html), "Real fetch remains"
 assert not re.search(r'href="/(?:setup|update|api/)',html), "Real route remains"
+replace('showOtaCompletion();refresh();','refresh();')
 assert html.count('data-theme-choice=')==6
 dest.mkdir(parents=True,exist_ok=True)
 (dest/'index.html').write_text(html,encoding='utf-8')

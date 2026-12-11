@@ -8,17 +8,90 @@ html[data-theme="amber"]{--bg:#191612;--surface:#252019;--surface2:#332a20;--sur
 html[data-theme="orchid"]{--bg:#1a141c;--surface:#251e29;--surface2:#342a38;--surface3:#423346;--ink:#f9edf5;--muted:#c5aebf;--line:#4c3a4b;--green:#edafce;--green2:#493145;--input:#201821;--on-accent:#352037;--accent-border:#a46b91}</style></head><body><main><a class="back" href="/#settings/update">‹ Настройки</a><h1>Обновление</h1><p>Прошивка контроллера LUNNY-SAD</p>
 <section><div class="version"><span>Установленная версия</span><strong id="version">19.0.10</strong></div><p id="free" class="muted"></p><div id="keyBox" hidden><label for="key">Ключ контроллера</label><input id="key" type="password"><button id="unlock">Подтвердить</button></div><p id="status" class="status" role="status"></p></section>
 <section><h2>Проверить обновления</h2><p id="release" class="status">Нажмите «Проверить обновления». Для скачивания нужен интернет на этом устройстве.</p><button id="check">Проверить обновления</button><a class="btn" id="releaseBin" hidden target="_blank" rel="noopener" style="display:none">Скачать BIN</a><a class="btn" href="https://kevinglasser911-tech.github.io/LUNNY-SAD/" target="_blank" rel="noopener">Сайт проекта · скачать прошивку</a></section>
-<section><h2>Установить из файла</h2><p>Выберите скачанный файл прошивки (.bin).</p><input id="firmware" type="file" accept=".bin,application/octet-stream"><button id="upload" class="primary" disabled>Установить обновление</button><div id="progressBox" hidden><progress id="progress" max="100" value="0"></progress><p id="otaStatus" class="status" role="status"></p></div><div class="notice">Не отключайте питание. Во время записи освещение будет выключено.</div></section>
+<section><h2>Установить из файла</h2><p>Выберите скачанный файл прошивки (.bin).</p><input id="firmware" type="file" accept=".bin,application/octet-stream"><button id="upload" class="primary" disabled>Установить обновление</button><div id="progressBox" hidden><progress id="progress" max="100" value="0"></progress><p id="otaStatus" class="status" role="status" aria-live="polite"></p><button id="otaRetry" type="button" hidden>Проверить связь ещё раз</button><a id="otaHome" class="btn" href="/#home" hidden>На главную</a></div><div class="notice">Не отключайте питание. Во время записи освещение будет выключено.</div></section>
 </main><script>
-const $=id=>document.getElementById(id);const key=()=>$('key').value||'bench';let ready=false,uploading=false,free=0,currentVersion='';function controls(){$('upload').disabled=!ready||uploading||!$('firmware').files.length;$('firmware').disabled=uploading;$('check').disabled=uploading}
+const $=id=>document.getElementById(id);const key=()=>$('key').value||'bench';let ready=false,uploading=false,free=0,currentVersion='',currentBoot=null;function controls(){$('upload').disabled=!ready||uploading||!$('firmware').files.length;$('firmware').disabled=uploading;$('check').disabled=uploading}
 function syncSharedTheme(value){const ids=['graphite','forest','ocean','violet','amber','orchid'];if(!Number.isInteger(value)||!ids[value])return;const id=ids[value];document.documentElement.dataset.theme=id;try{localStorage.setItem('lunny-theme-v2',id)}catch(e){}const meta=document.querySelector('meta[name=theme-color]');if(meta)meta.content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();}
-async function status(){try{const r=await fetch('/api/setup/status',{headers:{'X-Lunny-Key':key()},cache:'no-store'});if(r.status===403){$('keyBox').hidden=false;throw Error('Введите ключ контроллера')}if(!r.ok)throw Error('Контроллер не ответил');const s=await r.json();syncSharedTheme(s.theme);$('version').textContent=s.version;currentVersion=s.version;free=s.free;ready=true;$('free').textContent='Свободно для обновления: '+Math.floor(free/1024)+' КБ';$('keyBox').hidden=!!s.bench;$('status').textContent=''}catch(e){ready=false;$('status').textContent=e.message}controls()}
+async function status(){try{const r=await fetch('/api/setup/status',{headers:{'X-Lunny-Key':key()},cache:'no-store'});if(r.status===403){$('keyBox').hidden=false;throw Error('Введите ключ контроллера')}if(!r.ok)throw Error('Контроллер не ответил');const s=await r.json();syncSharedTheme(s.theme);$('version').textContent=s.version;currentVersion=s.version;currentBoot=Number.isInteger(s.boot)&&s.boot>0?s.boot:null;free=s.free;ready=true;$('free').textContent='Свободно для обновления: '+Math.floor(free/1024)+' КБ';$('keyBox').hidden=!!s.bench;$('status').textContent=''}catch(e){ready=false;$('status').textContent=e.message}controls()}
 $('unlock').onclick=status;$('firmware').onchange=controls;function versionParts(v){const m=String(v).match(/^v?(\d+)\.(\d+)(?:\.(\d+))?(?:[ -](beta))?$/i);return m?[Number(m[1]),Number(m[2]),Number(m[3]||0),m[4]?0:1]:null}
 function versionedBin(v){const m=String(v).match(/^v?(\d+\.\d+(?:\.\d+)?)(?:[ -](beta))?$/i);return m?'lunny-sad-esp8266-v'+m[1]+(m[2]?'-beta':'')+'.bin':null}
 function compareVersion(a,b){const x=versionParts(a),y=versionParts(b);if(!x||!y)return null;for(let i=0;i<4;i++){if(x[i]!==y[i])return x[i]>y[i]?1:-1}return 0}
 $('check').onclick=async()=>{const b=$('check'),link=$('releaseBin');b.disabled=true;link.hidden=true;link.style.display='none';link.removeAttribute('href');link.removeAttribute('download');$('release').textContent='Проверяем…';const ac=new AbortController(),t=setTimeout(()=>ac.abort(),8000);try{const r=await fetch('https://kevinglasser911-tech.github.io/LUNNY-SAD/manifest.json',{signal:ac.signal,cache:'no-store'});if(!r.ok)throw Error('Сайт недоступен');const j=await r.json();const part=j.builds?.find(x=>x.chipFamily==='ESP8266')?.parts?.[0];if(!part||part.offset!==0||part.path!=='firmware/lunny-sad-esp8266.bin'||!versionParts(j.version))throw Error('Неверные данные прошивки');const comparison=compareVersion(j.version,currentVersion);$('release').textContent=comparison===0?'У вас актуальная версия · '+j.version:comparison===-1?'На сайте более ранняя версия · '+j.version:comparison===1?'Доступна новая версия · '+j.version:'На сайте версия '+j.version;if(comparison===1||comparison===null){const name=versionedBin(j.version);link.href='https://kevinglasser911-tech.github.io/LUNNY-SAD/firmware/'+name;link.download=name;link.hidden=false;link.style.display='block';link.textContent='Скачать прошивку · '+j.version}}catch(e){$('release').textContent='Не удалось проверить сайт. Можно скачать BIN на сайте проекта или установить сохранённый файл.'}finally{clearTimeout(t);controls()}};
 
-$('upload').onclick=()=>{const f=$('firmware').files[0];if(!f||!ready||uploading)return;$('progressBox').hidden=false;if(!f.name.toLowerCase().endsWith('.bin')||f.size<4096||f.size>free){$('otaStatus').textContent='Выберите файл прошивки (.bin), подходящий для контроллера.';return}if(!confirm('Установить прошивку? Освещение временно выключится.'))return;uploading=true;controls();$('progress').value=0;$('otaStatus').textContent='Запись…';const x=new XMLHttpRequest();x.open('POST','/api/setup/ota');x.setRequestHeader('X-Lunny-Key',key());x.setRequestHeader('X-Firmware-Size',String(f.size));x.upload.onprogress=e=>{if(e.lengthComputable){$('progress').value=e.loaded/e.total*100;$('otaStatus').textContent='Передача: '+Math.round(e.loaded/e.total*100)+'%'}};x.onload=()=>{if(x.status===200){$('progress').value=100;$('otaStatus').textContent='Обновление принято. Контроллер перезагружается. После восстановления связи откройте панель.'}else{uploading=false;controls();$('otaStatus').textContent=x.responseText||'Ошибка обновления'}};x.onerror=()=>{uploading=false;controls();$('otaStatus').textContent='Связь прервана. Проверьте контроллер перед повторной записью.'};const d=new FormData();d.append('firmware',f);x.send(d)};status();
+$('upload').onclick=()=>{
+ const f=$('firmware').files[0];if(!f||!ready||uploading)return;
+ $('progressBox').hidden=false;$('otaRetry').hidden=true;$('otaHome').hidden=true;
+ if(!f.name.toLowerCase().endsWith('.bin')||f.size<4096||f.size>free){$('otaStatus').textContent='Выберите файл прошивки (.bin), подходящий для контроллера.';return}
+ if(!confirm('Установить прошивку? Освещение временно выключится.'))return;
+ const attempt={version:currentVersion,boot:currentBoot,expected:firmwareVersionFromName(f.name),ack:false};
+ uploading=true;controls();$('progress').value=0;$('otaStatus').textContent='Передаём прошивку… Не отключайте питание.';
+ const x=new XMLHttpRequest();x.open('POST','/api/setup/ota');x.setRequestHeader('X-Lunny-Key',key());x.setRequestHeader('X-Firmware-Size',String(f.size));
+ x.upload.onprogress=e=>{if(e.lengthComputable){$('progress').value=e.loaded/e.total*100;$('otaStatus').textContent=e.loaded===e.total?'Файл передан. Контроллер завершает запись…':'Передача: '+Math.round(e.loaded/e.total*100)+'%'}};
+ x.onload=()=>{
+  if(x.status===200&&x.responseText.trim()==='OK'){attempt.ack=true;beginOtaVerification(attempt)}
+  else if(x.status===0||x.status>=500||x.status===200){beginOtaVerification(attempt)}
+  else{uploading=false;controls();let message=x.responseText;try{message=JSON.parse(message).error||message}catch(e){}$('otaStatus').textContent='Обновление не установлено. '+(message||'Проверьте файл прошивки.')}
+ };
+ x.onerror=x.ontimeout=()=>beginOtaVerification(attempt);
+ const d=new FormData();d.append('firmware',f);x.send(d);
+};
+// OTA success means a new boot has been observed, not merely a successful HTTP POST.
+// A versioned filename is a useful expectation; the running firmware is authoritative.
+function firmwareVersionFromName(name){
+ const m=String(name).match(/^lunny-sad-esp8266-v(\d+\.\d+(?:\.\d+)?)(-beta)?(?: \(\d+\))?\.bin$/i);
+ return m?m[1]+(m[2]?' beta':''):null;
+}
+function otaOutcome(attempt,next){
+ if(!next||next.finished!==true||!versionParts(next.version))return 'waiting';
+ const changed=compareVersion(next.version,attempt.version)!==0;
+ const newBoot=Number.isInteger(next.boot)&&next.boot>0&&Number.isInteger(attempt.boot)&&next.boot!==attempt.boot;
+ if(!newBoot&&!changed)return 'waiting';
+ if(attempt.expected&&compareVersion(next.version,attempt.expected)!==0)return 'mismatch';
+ // Without a write acknowledgement, only an observed transition to the
+ // requested different version confirms the update. Never infer success from a reboot alone.
+ if(!attempt.ack&&(!attempt.expected||!changed))return 'unconfirmed';
+ return 'success';
+}
+let verificationActive=false;
+const otaDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function fetchBootStatus(){
+ const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),3500);
+ try{
+  const response=await fetch('/api/setup/status',{headers:{'X-Lunny-Key':key()},cache:'no-store',signal:ac.signal});
+  return response.ok?await response.json():null;
+ }catch(e){return null}finally{clearTimeout(timer)}
+}
+async function beginOtaVerification(attempt){
+ if(verificationActive)return;verificationActive=true;uploading=true;controls();
+ $('otaRetry').hidden=true;$('otaHome').hidden=true;$('progress').removeAttribute('value');
+ $('otaStatus').textContent=attempt.ack?'Прошивка записана. Контроллер перезагружается…':'Связь прервана. Проверяем, завершилось ли обновление…';
+ await otaDelay(1800);
+ const deadline=Date.now()+90000;
+ let observed=null,result='waiting';
+ while(Date.now()<deadline){
+  const next=await fetchBootStatus();
+  if(next){
+   result=otaOutcome(attempt,next);
+   if(result!=='waiting'){observed=next;break}
+  }
+  $('otaStatus').textContent='Ожидаем запуска контроллера. Не отключайте питание…';
+  await otaDelay(2000);
+ }
+ verificationActive=false;
+ if(result==='success'){
+  $('progress').value=100;currentVersion=observed.version;currentBoot=observed.boot??null;
+  $('version').textContent=observed.version;syncSharedTheme(observed.theme);
+  $('otaStatus').textContent='Обновление успешно установлено · '+observed.version+'. Переходим на главную…';
+  $('otaHome').href='/?updated='+encodeURIComponent(observed.version)+'#home';$('otaHome').hidden=false;
+  await otaDelay(2200);location.replace($('otaHome').href);return;
+ }
+ $('progress').value=0;
+ if(observed){$('version').textContent=observed.version;currentVersion=observed.version;currentBoot=observed.boot??null;}
+ $('otaStatus').textContent=result==='mismatch'?'Контроллер запустился с версией '+observed.version+', ожидалась '+attempt.expected+'. Обновление не подтверждено.':result==='unconfirmed'?'Контроллер снова на связи, но запись прошивки не подтверждена. Проверьте установленную версию.':'Пока не удалось подтвердить обновление. Проверьте подключение к Wi-Fi и повторите проверку связи. Не начинайте новую запись, пока не убедитесь, что контроллер запустился.';
+ $('otaHome').href='/#home';$('otaHome').hidden=false;$('otaRetry').hidden=false;$('otaRetry').onclick=()=>beginOtaVerification(attempt);
+ // Do not start a second flash automatically when the first one may still be running.
+}
+status();
 let themePolling=false;
 async function pollTheme(){if(document.hidden||uploading||!ready||themePolling)return;themePolling=true;const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),5000);try{const r=await fetch('/api/setup/status',{headers:{'X-Lunny-Key':key()},cache:'no-store',signal:ac.signal});if(r.ok)syncSharedTheme((await r.json()).theme)}catch(e){}finally{clearTimeout(timer);themePolling=false}}
 setInterval(pollTheme,8000);document.addEventListener('visibilitychange',pollTheme);

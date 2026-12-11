@@ -47,6 +47,7 @@ html[data-theme="orchid"]{--bg:#1a141c;--surface:#251e29;--surface2:#342a38;--su
 <body><main class="app">
 <div class="topbar"><div class="brand"><div class="brandmark" id="projectBrandIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C4 13 3 7 4 3c5 0 9 2 8 10Z"/><path d="M12 16c0-6 4-9 9-9 1 6-2 10-9 9Z"/></svg></div><div><h1 id="projectBrandTitle">Лунный сад</h1><p id="projectBrandSub">Управление оранжереей</p><small id="projectBrandVersion" hidden></small></div></div><div class="top-status"><div class="connection" id="connection"><i class="dot"></i><span id="wifi">Подключение…</span></div><div class="ipline"><strong id="ip">0.0.0.0</strong></div></div></div>
 
+<div id="otaDoneBanner" hidden role="status" style="margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span id="otaDoneText" style="flex:1;color:var(--green);font-weight:650"></span><button class="btn outline small" type="button" onclick="$('otaDoneBanner').hidden=true">Закрыть</button></div>
 <div class="link-banner" id="linkBanner" role="alert"><span aria-hidden="true">●</span><span>Связь с контроллером потеряна. Показания могут быть устаревшими.</span></div>
 
 <nav class="tabs" aria-label="Основная навигация">
@@ -233,6 +234,7 @@ window.addEventListener('storage',e=>{if(e.key===metricStorageKey||e.key===null)
 function routeTo(hash){if(location.hash!==hash)location.hash=hash}
 function showPage(id,write=true){if(!pageIds.includes(id)||!projectPageAllowed(id))id='home';if(write){routeTo('#'+id);if(location.hash==='#'+id)applyRoute();return}if(id==='plants'&&!catalogReady){renderPlantCatalog();catalogReady=true;}document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===id));document.querySelectorAll('.tab').forEach(x=>{const active=x.dataset.page===id;x.classList.toggle('active',active);x.setAttribute('aria-current',active?'page':'false')});}
 function showSetting(key,write=true){if(!write&&key==='admin'&&!projectDraft&&projectRev!==null)discardProject();if(!settingIds.includes(key)||(key==='light'&&!currentProject.plants))key='';if(write){routeTo('#settings'+(key?'/'+key:''));if(location.hash==='#settings'+(key?'/'+key:''))applyRoute();return}const shell=$('settingsShell');shell.classList.toggle('has-selection',!!key);$('settings').classList.toggle('setting-open',!!key);$('settingsBack').hidden=!key;$('settingsPlaceholder').hidden=!!key;document.querySelectorAll('[data-setting-panel]').forEach(x=>x.hidden=x.dataset.settingPanel!==key);document.querySelectorAll('[data-setting]').forEach(x=>{const selected=x.dataset.setting===key;x.classList.toggle('active',selected);x.setAttribute('aria-current',selected?'page':'false')});if(key==='ha'){loadHaConfig();loadHaRemote();}}
+function showOtaCompletion(){const url=new URL(location.href),version=url.searchParams.get('updated');if(version===null)return;url.searchParams.delete('updated');history.replaceState(null,'',url.pathname+url.search+url.hash);const running=document.querySelector('.settings-version span:last-child').textContent.trim().replace(/^v/,'');if(version.replace(/-beta$/,' beta')!==running)return;$('otaDoneText').textContent='Обновление успешно установлено · '+running;$('otaDoneBanner').hidden=false;}
 function applyRoute(){const [raw,key='']=location.hash.slice(1).split('/');const id=pageIds.includes(raw)&&projectPageAllowed(raw)?raw:'home';showPage(id,false);if(id==='settings')showSetting(key,false);if(id==='events')loadEventHistory();window.scrollTo(0,0)}
 window.addEventListener('hashchange',applyRoute);
 async function setPhoneTime(){fillLocalTime();await submitClockTime()}
@@ -809,7 +811,7 @@ for(const id of ['oledNightStart','oledNightEnd']){
  $(id).innerHTML=Array.from({length:24},(_,h)=>'<option value="'+h+'">'+String(h).padStart(2,'0')+':00</option>').join('');
 }
 $('oledNightStart').value='22';$('oledNightEnd').value='7';
-document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-current' ,b.classList.contains('active')?'page':'false'));buildDays();initTimelines();loadEconomy();applyMetricChoices();applyTheme(document.documentElement.dataset.theme||'graphite');applyRoute();refresh();updateOledPreview();document.addEventListener('visibilitychange',()=>{clearTimeout(refreshTimer);if(!document.hidden)refresh()});
+document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-current' ,b.classList.contains('active')?'page':'false'));buildDays();initTimelines();loadEconomy();applyMetricChoices();applyTheme(document.documentElement.dataset.theme||'graphite');applyRoute();showOtaCompletion();refresh();updateOledPreview();document.addEventListener('visibilitychange',()=>{clearTimeout(refreshTimer);if(!document.hidden)refresh()});
 </script>
 </body></html>
 )HTML";
