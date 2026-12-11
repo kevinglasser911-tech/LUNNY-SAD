@@ -147,6 +147,8 @@ async function main(){
   await page.locator('#download').waitFor({state:'visible'});
   const manifest=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8'));
   const name='lunny-sad-esp8266-v'+manifest.version.replace(/ /g,'-')+'.bin';
+  assert.equal(await page.locator('#version').textContent(),'v'+manifest.version);
+  assert.equal(await page.locator('#releaseChannel').textContent(),/beta/i.test(manifest.version)?'Тестовая сборка':'Стабильная версия');
   assert.equal(await page.locator('#download').getAttribute('href'),'./firmware/'+name);
   assert.equal(await page.locator('#download').getAttribute('download'),name);
   assert.equal(await page.locator('#fileName').textContent(),name);

@@ -9,7 +9,8 @@ const nodes={check:{},release:{},releaseBin:{style:{},removeAttribute(k){delete 
 let data;
 const manifest=v=>({version:v,builds:[{chipFamily:'ESP8266',parts:[{path:'firmware/lunny-sad-esp8266.bin',offset:0}]}]});
 const load=new Function('$','fetch','AbortController','setTimeout','clearTimeout','controls','currentVersion',fragment+';return {versionedBin,compareVersion}');
-const api=load(id=>nodes[id],async url=>{assert.equal(url,base+'manifest.json');return {ok:true,json:async()=>data}},AbortController,setTimeout,clearTimeout,()=>{},'19.0.3 beta');
+const makeApi=version=>load(id=>nodes[id],async url=>{assert.equal(url,base+'manifest.json');return {ok:true,json:async()=>data}},AbortController,setTimeout,clearTimeout,()=>{},version);
+const api=makeApi('19.0.3 beta');
 async function main(){
  assert.equal(api.versionedBin('19.0.4 beta'),'lunny-sad-esp8266-v19.0.4-beta.bin');
  assert.equal(api.versionedBin('20.0'),'lunny-sad-esp8266-v20.0.bin');
@@ -19,6 +20,18 @@ async function main(){
  }
  data=manifest('19.0.3 beta');await nodes.check.onclick();assert.equal(nodes.releaseBin.hidden,true);assert.equal(nodes.releaseBin.href,undefined);
  data=manifest('20.0');data.builds[0].parts[0].path='bad.bin';await nodes.check.onclick();assert.equal(nodes.releaseBin.hidden,true);
- console.log('OTA download names: beta, stable, manifest validation and current version passed.');
+ const beta=makeApi('19.0.9-beta');
+ data=manifest('19.0.9');await nodes.check.onclick();
+ assert.equal(beta.compareVersion('19.0.9','19.0.9-beta'),1);
+ assert.equal(nodes.release.textContent,'Доступна новая версия · 19.0.9');
+ assert.equal(nodes.releaseBin.download,'lunny-sad-esp8266-v19.0.9.bin');
+ const stable=makeApi('19.0.9');await nodes.check.onclick();
+ assert.equal(stable.compareVersion('19.0.9','19.0.9'),0);
+ assert.equal(nodes.release.textContent,'У вас актуальная версия · 19.0.9');
+ assert.equal(nodes.releaseBin.hidden,true);assert.equal(nodes.releaseBin.href,undefined);
+ data=manifest('19.0.9 beta');await nodes.check.onclick();
+ assert.equal(nodes.release.textContent,'На сайте более ранняя версия · 19.0.9 beta');
+ assert.equal(nodes.releaseBin.hidden,true);
+ console.log('OTA download names, beta-to-stable migration, current stable and no downgrade passed.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1});
