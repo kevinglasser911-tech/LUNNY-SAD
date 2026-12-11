@@ -936,20 +936,20 @@ const __FlashStringHelper* channelReason(uint8_t ch){
   if(cfg.channels[ch].mode==1){
     return relayState[ch]?F("Работа по расписанию"):F("Ожидание расписания");
   }
-  if(!project.plants)return F("Модуль растений отключён — выберите расписание");
+  if(!project.plants)return F("Учёт растений выключен — выберите расписание");
   if(cfg.channels[ch].mode==2){
     if(relayCapReached(ch))return F("Достигнут суточный лимит");
     if(!eveningLatched())return F("Дневной цикл: ожидание сумерек");
     bool any=false;for(uint8_t i=0;i<cfg.plantCount;i++)if(cfg.plants[i].active&&cfg.plants[i].channel==ch+1){any=true;break;}if(!any)return F("Добавьте растение для этого канала");
     if(!eveningNeeds(ch))return F("Норма растений набрана");
-    if(!lightEstimate.lampLux[ch])return F("Укажите вклад фитолампы у листьев");
-    return relayState[ch]?F("Вечерний досвет: датчик не влияет"):F("Вечерний досвет ожидает включения");
+    if(!lightEstimate.lampLux[ch])return F("Настройте свет лампы у растений");
+    return relayState[ch]?F("Вечерний досвет включён"):F("Вечерний досвет ожидает включения");
   }
-  if(!sensorOK||!luxValid||!windowLightValid)return F("Ожидание достоверного света у окна");
+  if(!sensorOK||!luxValid||!windowLightValid)return F("Ждём данных от датчика у окна");
   bool need=false;for(uint8_t i=0;i<cfg.plantCount;i++){Plant &p=cfg.plants[i];if(p.active&&p.channel==ch+1&&p.doseLuxHours<p.goalLuxHours){need=true;break;}}
   if(!need)return F("Суточная норма растений набрана");
   uint16_t cap=smartCfg.maxMinutes[ch];if(cap>0&&smartCfg.dailySeconds[ch]>=((uint32_t)cap*60UL))return F("Достигнут суточный лимит");
-  if(estimatedAmbientLux()>=smartCfg.luxOff[ch])return F("Достаточно естественного света (оценка для растений)");
+  if(estimatedAmbientLux()>=smartCfg.luxOff[ch])return F("Естественного света достаточно");
   if(!luxDemand[ch])return F("Ожидание снижения освещённости");
   return relayState[ch]?F("Досвет включён"):F("Досвет ожидает включения");
 }
@@ -1480,7 +1480,7 @@ void setupApi(){
    if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")||!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode<0||mode>2)){
      errorApi(400,"Проверьте время, дни, режим, пороги и лимит");return;
    }
-   if(!project.plants&&mode!=1){errorApi(423,"Модуль растений отключён — выберите расписание");return;}
+   if(!project.plants&&mode!=1){errorApi(423,"Учёт растений выключен — выберите расписание");return;}
    if(mode==2&&((uint16_t)sh*60U+sm>evening.latest||(uint16_t)eh*60U+em<=evening.latest)){errorApi(400,"Для вечернего режима интервал должен включать крайнее время досвета");return;}
    uint8_t i=(uint8_t)(ch-1);
    cfg.channels[i].startHour=sh;cfg.channels[i].startMinute=sm;cfg.channels[i].endHour=eh;cfg.channels[i].endMinute=em;cfg.channels[i].mode=(uint8_t)mode;
