@@ -35,7 +35,19 @@ async function main(){
   }
   await page.goto(url+'/demo/');
   await page.waitForFunction(()=>typeof controllerConnected!=='undefined'&&controllerConnected);
-  await page.evaluate(()=>{document.getElementById('otaDoneText').textContent='Обновление успешно установлено · 19.0.12';document.getElementById('otaDoneBanner').hidden=false;document.getElementById('linkBanner').classList.add('show')});
+  assert.equal(await page.locator('#home #lightExplain').count(),0);
+  assert.equal(await page.locator('#setting-light #lightExplain').count(),1);
+  assert.equal(await page.locator('#projectHideLight').count(),0);
+  await page.evaluate(()=>location.hash='#settings/light');
+  await page.locator('#setting-light').waitFor({state:'visible'});
+  assert.equal(await page.locator('#lightExplain').evaluate(e=>e.open),false);
+  await page.locator('#lightExplain summary').click();
+  assert.ok((await page.locator('#lightRawValue').textContent()).includes('лк'));
+  assert.ok((await page.locator('#lightLeaf1Value').textContent()).includes('лк'));
+  await layout('light calculation details');
+  await page.locator('#lightExplain summary').click();
+  await page.evaluate(()=>location.hash='#home');await page.locator('#home.active').waitFor();
+  await page.evaluate(()=>{document.getElementById('otaDoneText').textContent='Обновление успешно установлено · 19.0.13';document.getElementById('otaDoneBanner').hidden=false;document.getElementById('linkBanner').classList.add('show')});
   const banner=await page.locator('.banner-stack').boundingBox(),home=await page.locator('#home').boundingBox();
   assert.ok(banner.y+banner.height<=home.y+2,'banner overlaps home '+width);
   await page.locator('#otaDoneBanner button').click();
