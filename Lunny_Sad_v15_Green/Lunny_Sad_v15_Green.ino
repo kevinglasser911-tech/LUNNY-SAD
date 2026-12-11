@@ -14,6 +14,7 @@
 #include <BH1750.h>
 #include "aht_safe.h"
 #include "heap_monitor.h"
+#include "json_stream.h"
 #include <Adafruit_BMP280.h>
 #include <RTClib.h>
 #include <Adafruit_GFX.h>
@@ -276,12 +277,8 @@ uint8_t clockSource=0; // 0 unavailable, 1 RTC, 2 NTP, 3 software
 uint32_t softClockEpoch=0,softClockAt=0;
 bool clockModePending=false;
 
-// Fixed-size JSON cache avoids repeated large String allocations on each HTTP poll.
-static char statusJsonCache[4096];
-static size_t statusJsonLength=0;
-unsigned long statusCacheAt=0;
-bool statusCacheDirty=false;
-const uint32_t STATUS_CACHE_INTERVAL_MS=2000UL;
+// A shared 768-byte batch replaces the permanent 4096-byte status JSON cache.
+static LunnyJsonWriter<768> jsonWriter;
 
 // Long operations are scheduled and completed from loop(), not HTTP handlers.
 bool pendingClockSet=false;
@@ -329,7 +326,7 @@ String escJson(const char* s){String o;while(*s){char c=*s++;if(c=='"'||c=='\\')
 String ipString(IPAddress ip){return ip.toString();}
 void accountRelays(){uint32_t now=millis();if(!relayAccountingAt){relayAccountingAt=now;return;}uint32_t elapsed=now-relayAccountingAt;relayAccountingAt=now;for(uint8_t ch=0;ch<2;ch++)if(relayState[ch]){uint64_t total=(uint64_t)relayAccountingRemainderMs[ch]+elapsed;relayAccountingRemainderMs[ch]=total%1000;uint32_t next=smartCfg.dailySeconds[ch]+(uint32_t)(total/1000);smartCfg.dailySeconds[ch]=next>86400UL?86400UL:next;}}
 bool relayCapReached(uint8_t ch){return smartCfg.maxMinutes[ch]>0&&smartCfg.dailySeconds[ch]>=(uint32_t)smartCfg.maxMinutes[ch]*60UL;}
-void setRelay(uint8_t ch,bool on){if(ch>1)return;if(!setupFinished||otaBusy||allLightsPaused||!channelEnabled(ch))on=false;if(relayState[ch]==on)return;accountRelays();if(on&&relayCapReached(ch))return;relayState[ch]=on;lastRelayChange[ch]=millis();lightSwitchAt=millis();digitalWrite(ch==0?RELAY1_PIN:RELAY2_PIN,on?RELAY_ON:RELAY_OFF);oledRedrawPending=true;statusCacheDirty=true;}
+void setRelay(uint8_t ch,bool on){if(ch>1)return;if(!setupFinished||otaBusy||allLightsPaused||!channelEnabled(ch))on=false;if(relayState[ch]==on)return;accountRelays();if(on&&relayCapReached(ch))return;relayState[ch]=on;lastRelayChange[ch]=millis();lightSwitchAt=millis();digitalWrite(ch==0?RELAY1_PIN:RELAY2_PIN,on?RELAY_ON:RELAY_OFF);oledRedrawPending=true;}
 void allOff(){setRelay(0,false);setRelay(1,false);}
 bool weeklyScheduleActive(const ChannelConfig& c,const DateTime& now,uint8_t ch){
   if(ch>1)return false;
@@ -388,7 +385,7 @@ void eveningTick(){
     if(!duskTiming){duskTiming=true;duskAt=millis();}
     start=(uint32_t)(millis()-duskAt)>=(uint32_t)evening.confirmMinutes*60000UL;
   }
-  if(start){evening.latched=1;duskTiming=false;eveningSavePending=true;configSavePending=true;smartSavePending=true;statusCacheDirty=true;}
+  if(start){evening.latched=1;duskTiming=false;eveningSavePending=true;configSavePending=true;smartSavePending=true;}
 }
 bool eveningNeeds(uint8_t ch){
   for(uint8_t i=0;i<cfg.plantCount;i++){const Plant& p=cfg.plants[i];if(p.active&&p.channel==ch+1&&p.doseLuxHours<p.goalLuxHours)return true;}
@@ -584,12 +581,12 @@ void networkTick(){
     }
   }
   if(stationReady()){
-    if(!staConnected){if(wifiEverConnected)wifiReconnects++;wifiEverConnected=true;staConnected=true;wifiConnectedAt=now;lastWifiChangeAt=now;wifiRetryCount=0;wifiLastError="";internetAvailable=false;internetCheckAt=0;Serial.print(F("LAN IP: "));Serial.println(WiFi.localIP());oledSplashUntil=0;oledRedrawPending=true;statusCacheDirty=true;}
+    if(!staConnected){if(wifiEverConnected)wifiReconnects++;wifiEverConnected=true;staConnected=true;wifiConnectedAt=now;lastWifiChangeAt=now;wifiRetryCount=0;wifiLastError="";internetAvailable=false;internetCheckAt=0;Serial.print(F("LAN IP: "));Serial.println(WiFi.localIP());oledSplashUntil=0;oledRedrawPending=true;}
     if(setupFinished&&!networkTesting&&apActive&&now-apStarted>=60000UL&&WiFi.softAPgetStationNum()==0)stopAP();
     // Never block commissioning or an active setup AP session with external DNS/TCP.
     if(setupFinished&&!networkTesting&&!finishRequested&&!scanRequested&&WiFi.scanComplete()!=-1&&now-wifiConnectedAt>=20000UL&&(!apActive||WiFi.softAPgetStationNum()==0))checkInternet();
   }else{
-    if(staConnected){staConnected=false;internetAvailable=false;lastWifiDisconnect=(int8_t)WiFi.status();lastWifiChangeAt=now;wifiLastError="Домашний Wi-Fi недоступен";oledRedrawPending=true;statusCacheDirty=true;}
+    if(staConnected){staConnected=false;internetAvailable=false;lastWifiDisconnect=(int8_t)WiFi.status();lastWifiChangeAt=now;wifiLastError="Домашний Wi-Fi недоступен";oledRedrawPending=true;}
     startAP();
     if(!networkTesting&&cfg.wifiSsid[0]&&WiFi.scanComplete()!=-1&&now-wifiRetryAt>=WIFI_RETRY_MS){wifiRetryAt=now;WiFi.begin(cfg.wifiSsid,cfg.wifiPass);if(wifiRetryCount<10)wifiRetryCount++;}
   }
@@ -774,7 +771,7 @@ void savePanelSettings(){EEPROM.put(panelSettingsOffset(),panelCfg);commitSettin
 // yield() is illegal from SYS/lwIP callback context and causes Panic __yield.
 // This bounded I2C writer sends the 128x32 buffer in small packets without yield().
 bool oledTransferFailed(){
-  oledTransferErrors++;oledFrameValid=false;if(++oledFailures>=3){oledOK=false;statusCacheDirty=true;}return false;
+  oledTransferErrors++;oledFrameValid=false;if(++oledFailures>=3){oledOK=false;}return false;
 }
 bool flushOledNoYield(){
   if(!oledOK||oledI2CAddress==0)return false;const uint8_t* buffer=oled.getBuffer();if(!buffer)return false;
@@ -908,147 +905,144 @@ void updateOLED(){
   flushOledNoYield();
 }
 String modeName(uint8_t m){return m==0?"AUTO":(m==1?"ON":"OFF");}
-const char* channelReason(uint8_t ch){
-  if(ch>1)return "Неизвестный канал";
-  if(!channelEnabled(ch))return "Канал отключён администратором";
-  if(!setupFinished)return "Завершите первичную настройку";
-  if(otaBusy)return "Обновление прошивки";
-  if(lightTestActive())return "Измерение засветки датчика";
-  if(allLightsPaused)return "Выключено вручную до следующего дня";
-  if(!clockValid&&!relayManual[ch])return "Установите время контроллера";
+const __FlashStringHelper* channelReason(uint8_t ch){
+  if(ch>1)return F("Неизвестный канал");
+  if(!channelEnabled(ch))return F("Канал отключён администратором");
+  if(!setupFinished)return F("Завершите первичную настройку");
+  if(otaBusy)return F("Обновление прошивки");
+  if(lightTestActive())return F("Измерение засветки датчика");
+  if(allLightsPaused)return F("Выключено вручную до следующего дня");
+  if(!clockValid&&!relayManual[ch])return F("Установите время контроллера");
   if(relayManual[ch]){
     uint16_t cap=smartCfg.maxMinutes[ch];
-    if(relayManualState[ch]&&cap>0&&smartCfg.dailySeconds[ch]>=((uint32_t)cap*60UL))return "Достигнут суточный лимит";
-    return relayManualState[ch]?"Ручное включение":"Ручное отключение";
+    if(relayManualState[ch]&&cap>0&&smartCfg.dailySeconds[ch]>=((uint32_t)cap*60UL))return F("Достигнут суточный лимит");
+    return relayManualState[ch]?F("Ручное включение"):F("Ручное отключение");
   }
   DateTime n=cachedRtcNow;
-  if(!weeklyScheduleActive(cfg.channels[ch],n,ch))return "Вне расписания или день выключен";
+  if(!weeklyScheduleActive(cfg.channels[ch],n,ch))return F("Вне расписания или день выключен");
   if(cfg.channels[ch].mode==1){
-    return relayState[ch]?"Работа по расписанию":"Ожидание расписания";
+    return relayState[ch]?F("Работа по расписанию"):F("Ожидание расписания");
   }
-  if(!project.plants)return "Модуль растений отключён — выберите расписание";
+  if(!project.plants)return F("Модуль растений отключён — выберите расписание");
   if(cfg.channels[ch].mode==2){
-    if(relayCapReached(ch))return "Достигнут суточный лимит";
-    if(!eveningLatched())return "Дневной цикл: ожидание сумерек";
-    bool any=false;for(uint8_t i=0;i<cfg.plantCount;i++)if(cfg.plants[i].active&&cfg.plants[i].channel==ch+1){any=true;break;}if(!any)return "Добавьте растение для этого канала";
-    if(!eveningNeeds(ch))return "Норма растений набрана";
-    if(!lightEstimate.lampLux[ch])return "Укажите вклад фитолампы у листьев";
-    return relayState[ch]?"Вечерний досвет: датчик не влияет":"Вечерний досвет ожидает включения";
+    if(relayCapReached(ch))return F("Достигнут суточный лимит");
+    if(!eveningLatched())return F("Дневной цикл: ожидание сумерек");
+    bool any=false;for(uint8_t i=0;i<cfg.plantCount;i++)if(cfg.plants[i].active&&cfg.plants[i].channel==ch+1){any=true;break;}if(!any)return F("Добавьте растение для этого канала");
+    if(!eveningNeeds(ch))return F("Норма растений набрана");
+    if(!lightEstimate.lampLux[ch])return F("Укажите вклад фитолампы у листьев");
+    return relayState[ch]?F("Вечерний досвет: датчик не влияет"):F("Вечерний досвет ожидает включения");
   }
-  if(!sensorOK||!luxValid||!windowLightValid)return "Ожидание достоверного света у окна";
+  if(!sensorOK||!luxValid||!windowLightValid)return F("Ожидание достоверного света у окна");
   bool need=false;for(uint8_t i=0;i<cfg.plantCount;i++){Plant &p=cfg.plants[i];if(p.active&&p.channel==ch+1&&p.doseLuxHours<p.goalLuxHours){need=true;break;}}
-  if(!need)return "Суточная норма растений набрана";
-  uint16_t cap=smartCfg.maxMinutes[ch];if(cap>0&&smartCfg.dailySeconds[ch]>=((uint32_t)cap*60UL))return "Достигнут суточный лимит";
-  if(estimatedAmbientLux()>=smartCfg.luxOff[ch])return "Достаточно естественного света (оценка для растений)";
-  if(!luxDemand[ch])return "Ожидание снижения освещённости";
-  return relayState[ch]?"Досвет включён":"Досвет ожидает включения";
+  if(!need)return F("Суточная норма растений набрана");
+  uint16_t cap=smartCfg.maxMinutes[ch];if(cap>0&&smartCfg.dailySeconds[ch]>=((uint32_t)cap*60UL))return F("Достигнут суточный лимит");
+  if(estimatedAmbientLux()>=smartCfg.luxOff[ch])return F("Достаточно естественного света (оценка для растений)");
+  if(!luxDemand[ch])return F("Ожидание снижения освещённости");
+  return relayState[ch]?F("Досвет включён"):F("Досвет ожидает включения");
 }
 String lastNtpText(){if(clockCfg.lastSyncEpoch<1700000000UL)return "никогда";DateTime d(clockCfg.lastSyncEpoch);char b[24];snprintf(b,sizeof(b),"%04u-%02u-%02u %02u:%02u",d.year(),d.month(),d.day(),d.hour(),d.minute());return String(b);}
-void statusAppend(const char* fmt, ...){
-  if(statusJsonLength>=sizeof(statusJsonCache)-1)return;
-  va_list args;va_start(args,fmt);
-  int n=vsnprintf(statusJsonCache+statusJsonLength,sizeof(statusJsonCache)-statusJsonLength,fmt,args);
-  va_end(args);
-  if(n<0)return;
-  size_t room=sizeof(statusJsonCache)-statusJsonLength;
-  statusJsonLength+=(size_t)n<room?(size_t)n:room-1;
+bool writeJsonBatch(const char* data,size_t n){
+  if(!server.client().connected())return false;
+  server.sendContent(data,n);
+  return server.client().connected();
 }
-void statusAppendJsonString(const char* value){
-  statusAppend("\"");
-  if(value){
-    const unsigned char* p=(const unsigned char*)value;
-    while(*p&&statusJsonLength<sizeof(statusJsonCache)-8){
-      unsigned char c=*p++;
-      if(c=='\"'||c=='\\'){statusAppend("\\%c",(char)c);}
-      else if(c<0x20){statusAppend("\\u%04x",(unsigned)c);}
-      else{statusAppend("%c",(char)c);}
-    }
+void beginJsonResponse(){
+  // ESP8266 core 3.1.2: HTTP/1.1 uses chunked encoding; HTTP/1.0 uses
+  // a close-delimited body. The WebServer finalizes the final chunk itself.
+  if(!server.chunkedResponseModeStart_P(200,PSTR("application/json; charset=utf-8"))){
+    server.keepAlive(false);server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200,"application/json; charset=utf-8","");
   }
-  statusAppend("\"");
+  jsonWriter.begin(writeJsonBatch);
 }
-void statusCacheRebuild(){
-  statusJsonLength=0;
-  statusAppend("{");
-  char ip[20]="0.0.0.0";
-  if(stationReady()){
-    IPAddress a=WiFi.localIP();
-    snprintf(ip,sizeof(ip),"%u.%u.%u.%u",(unsigned)a[0],(unsigned)a[1],(unsigned)a[2],(unsigned)a[3]);
-  }
+void finishJsonResponse(){
+  if(!jsonWriter.finish())server.client().stop();
+}
+void writeStatusFields(){
+  jsonWriter.format(PSTR("{"));
   char clockBuf[12]="SET TIME";
   if(clockValid){
-    snprintf(clockBuf,sizeof(clockBuf),"%02u:%02u:%02u",(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second());
+    snprintf_P(clockBuf,sizeof(clockBuf),PSTR("%02u:%02u:%02u"),(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second());
   }
   char start[2][6],finish[2][6];
   for(uint8_t ch=0;ch<2;ch++){
-    snprintf(start[ch],sizeof(start[ch]),"%02u:%02u",(unsigned)cfg.channels[ch].startHour,(unsigned)cfg.channels[ch].startMinute);
-    snprintf(finish[ch],sizeof(finish[ch]),"%02u:%02u",(unsigned)cfg.channels[ch].endHour,(unsigned)cfg.channels[ch].endMinute);
+    snprintf_P(start[ch],sizeof(start[ch]),PSTR("%02u:%02u"),(unsigned)cfg.channels[ch].startHour,(unsigned)cfg.channels[ch].startMinute);
+    snprintf_P(finish[ch],sizeof(finish[ch]),PSTR("%02u:%02u"),(unsigned)cfg.channels[ch].endHour,(unsigned)cfg.channels[ch].endMinute);
   }
-  statusAppend("\"ip\":");statusAppendJsonString(currentIp().c_str());
-  statusAppend(",\"wifi\":");statusAppendJsonString(wifiStatus().c_str());
-  statusAppend(",\"ssid\":");statusAppendJsonString(cfg.wifiSsid);
-  statusAppend(",\"tz\":");statusAppendJsonString(cfg.timezone);
-  statusAppend(",\"time\":");statusAppendJsonString(clockBuf);
-  statusAppend(",\"rtc\":%s,\"sensor\":%s,\"oled\":%s",(clockValid)?"true":"false",(sensorOK&&luxValid)?"true":"false",oledOK?"true":"false");
-  statusAppend(",\"clockMode\":%u,\"clockSource\":%u,\"rtcFound\":%s,\"rtcValid\":%s",(unsigned)clockCfg.mode,(unsigned)clockSource,rtcOK?"true":"false",rtcTimeValid?"true":"false");
-  statusAppend(",\"weekday\":%u",(unsigned)((clockValid)?cachedRtcNow.dayOfTheWeek():0));
-  statusAppend(",\"lux\":%.1f,\"ahtOK\":%s,\"bmpOK\":%s,\"climateValid\":%s,\"ahtDataValid\":%s,\"bmpDataValid\":%s",luxValid?luxNow:0.0f,ahtOK?"true":"false",bmpOK?"true":"false",climateValid?"true":"false",ahtDataValid?"true":"false",bmpDataValid?"true":"false");
-  statusAppend(",\"airTemp\":%.1f,\"airHumidity\":%.1f,\"pressure\":%.1f",isfinite(airTempC)?airTempC:0.0f,isfinite(airHumidity)?airHumidity:0.0f,isfinite(pressureHpa)?pressureHpa:0.0f);
-  statusAppend(",\"allLightsPaused\":%s,\"r1\":%s,\"r2\":%s,\"days1\":%u,\"days2\":%u",allLightsPaused?"true":"false",relayState[0]?"true":"false",relayState[1]?"true":"false",(unsigned)weekCfg.days[0],(unsigned)weekCfg.days[1]);
+  jsonWriter.format(PSTR("\"ip\":"));jsonWriter.jsonString(currentIp().c_str());
+  jsonWriter.format(PSTR(",\"wifi\":"));jsonWriter.jsonString(wifiStatus().c_str());
+  jsonWriter.format(PSTR(",\"ssid\":"));jsonWriter.jsonString(cfg.wifiSsid);
+  jsonWriter.format(PSTR(",\"tz\":"));jsonWriter.jsonString(cfg.timezone);
+  jsonWriter.format(PSTR(",\"time\":"));jsonWriter.jsonString(clockBuf);
+  jsonWriter.format(PSTR(",\"rtc\":%s,\"sensor\":%s,\"oled\":%s"),(clockValid)?"true":"false",(sensorOK&&luxValid)?"true":"false",oledOK?"true":"false");
+  jsonWriter.format(PSTR(",\"clockMode\":%u,\"clockSource\":%u,\"rtcFound\":%s,\"rtcValid\":%s"),(unsigned)clockCfg.mode,(unsigned)clockSource,rtcOK?"true":"false",rtcTimeValid?"true":"false");
+  jsonWriter.format(PSTR(",\"weekday\":%u"),(unsigned)((clockValid)?cachedRtcNow.dayOfTheWeek():0));
+  jsonWriter.format(PSTR(",\"lux\":%.1f,\"ahtOK\":%s,\"bmpOK\":%s,\"climateValid\":%s,\"ahtDataValid\":%s,\"bmpDataValid\":%s"),luxValid?luxNow:0.0f,ahtOK?"true":"false",bmpOK?"true":"false",climateValid?"true":"false",ahtDataValid?"true":"false",bmpDataValid?"true":"false");
+  jsonWriter.format(PSTR(",\"airTemp\":%.1f,\"airHumidity\":%.1f,\"pressure\":%.1f"),isfinite(airTempC)?airTempC:0.0f,isfinite(airHumidity)?airHumidity:0.0f,isfinite(pressureHpa)?pressureHpa:0.0f);
+  jsonWriter.format(PSTR(",\"allLightsPaused\":%s,\"r1\":%s,\"r2\":%s,\"days1\":%u,\"days2\":%u"),allLightsPaused?"true":"false",relayState[0]?"true":"false",relayState[1]?"true":"false",(unsigned)weekCfg.days[0],(unsigned)weekCfg.days[1]);
   for(uint8_t ch=0;ch<2;ch++){
-    statusAppend(",\"start%u\":",(unsigned)(ch+1));statusAppendJsonString(start[ch]);
-    statusAppend(",\"end%u\":",(unsigned)(ch+1));statusAppendJsonString(finish[ch]);
-    statusAppend(",\"autoMode%u\":%u,\"modeSmart%u\":%s,\"mode%u\":",(unsigned)(ch+1),(unsigned)cfg.channels[ch].mode,(unsigned)(ch+1),cfg.channels[ch].mode!=1?"true":"false",(unsigned)(ch+1));
+    jsonWriter.format(PSTR(",\"start%u\":"),(unsigned)(ch+1));jsonWriter.jsonString(start[ch]);
+    jsonWriter.format(PSTR(",\"end%u\":"),(unsigned)(ch+1));jsonWriter.jsonString(finish[ch]);
+    jsonWriter.format(PSTR(",\"autoMode%u\":%u,\"modeSmart%u\":%s,\"mode%u\":"),(unsigned)(ch+1),(unsigned)cfg.channels[ch].mode,(unsigned)(ch+1),cfg.channels[ch].mode!=1?"true":"false",(unsigned)(ch+1));
     const char* mode=relayManual[ch]?(relayManualState[ch]?"MANUAL ON":"MANUAL OFF"):(cfg.channels[ch].mode==2?"EVENING":cfg.channels[ch].mode==0?"SMART":"SCHEDULE");
-    statusAppendJsonString(mode);
-    statusAppend(",\"manual%u\":%s,\"manualOn%u\":%s,\"manualUntil%u\":%lu",(unsigned)(ch+1),relayManual[ch]?"true":"false",(unsigned)(ch+1),relayManualState[ch]?"true":"false",(unsigned)(ch+1),(unsigned long)relayManualUntil[ch]);
-    statusAppend(",\"luxOn%u\":%u,\"luxOff%u\":%u,\"maxMin%u\":%u,\"usedMin%u\":%lu",(unsigned)(ch+1),(unsigned)smartCfg.luxOn[ch],(unsigned)(ch+1),(unsigned)smartCfg.luxOff[ch],(unsigned)(ch+1),(unsigned)smartCfg.maxMinutes[ch],(unsigned)(ch+1),(unsigned long)(smartCfg.dailySeconds[ch]/60UL));
-    statusAppend(",\"timer%u\":%lu",(unsigned)(ch+1),(unsigned long)(manualTimerMs[ch]?(manualTimerMs[ch]>millis()-manualTimerAt[ch]?(manualTimerMs[ch]-(millis()-manualTimerAt[ch])+999UL)/1000UL:0):0));
-    statusAppend(",\"reason%u\":",(unsigned)(ch+1));statusAppendJsonString(channelReason(ch));
+    jsonWriter.jsonString(mode);
+    jsonWriter.format(PSTR(",\"manual%u\":%s,\"manualOn%u\":%s,\"manualUntil%u\":%lu"),(unsigned)(ch+1),relayManual[ch]?"true":"false",(unsigned)(ch+1),relayManualState[ch]?"true":"false",(unsigned)(ch+1),(unsigned long)relayManualUntil[ch]);
+    jsonWriter.format(PSTR(",\"luxOn%u\":%u,\"luxOff%u\":%u,\"maxMin%u\":%u,\"usedMin%u\":%lu"),(unsigned)(ch+1),(unsigned)smartCfg.luxOn[ch],(unsigned)(ch+1),(unsigned)smartCfg.luxOff[ch],(unsigned)(ch+1),(unsigned)smartCfg.maxMinutes[ch],(unsigned)(ch+1),(unsigned long)(smartCfg.dailySeconds[ch]/60UL));
+    jsonWriter.format(PSTR(",\"timer%u\":%lu"),(unsigned)(ch+1),(unsigned long)(manualTimerMs[ch]?(manualTimerMs[ch]>millis()-manualTimerAt[ch]?(manualTimerMs[ch]-(millis()-manualTimerAt[ch])+999UL)/1000UL:0):0));
+    jsonWriter.format(PSTR(",\"reason%u\":"),(unsigned)(ch+1));jsonWriter.jsonString(reinterpret_cast<const char*>(channelReason(ch)),true);
   }
-  statusAppend(",\"oledCountdown\":%u,\"oledBrightness\":%u,\"oledSplash\":%u,\"oledAwake\":%s",(unsigned)oledCfg.showCountdown,(unsigned)oledCfg.brightness,(unsigned)oledCfg.splash,oledAwake?"true":"false");
-  statusAppend(",\"oledPageMode\":%u,\"oledCurrentPage\":%u,\"oledRotateSeconds\":%u,\"oledSleepMinutes\":%u,\"oledNightEnabled\":%u,\"oledNightBrightness\":%u,\"oledNightStart\":%u,\"oledNightEnd\":%u",(unsigned)oledAdv.pageMode,(unsigned)oledVisiblePage(),(unsigned)oledAdv.rotateSeconds,(unsigned)oledAdv.sleepMinutes,(unsigned)oledAdv.nightEnabled,(unsigned)oledAdv.nightBrightness,(unsigned)oledAdv.nightStart,(unsigned)oledAdv.nightEnd);
-  statusAppend(",\"oledTimerSec\":%lu",(unsigned long)oledSecondsUntilOff(cachedRtcNow));
-  statusAppend(",\"oledSize\":%u,\"oledAddress\":%u,\"oledShowIP\":%u,\"oledFlip\":%u,\"oledSkipMissing\":%u",(unsigned)oledSizeChoice(),(unsigned)oledAddressChoice(),(unsigned)oledShowIP(),(unsigned)oledFlipped(),(unsigned)oledSkipMissing());
-  statusAppend(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s",(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
-  statusAppend(",\"eveningEarliest\":%u,\"eveningLatest\":%u,\"eveningThreshold\":%u,\"eveningConfirm\":%u,\"eveningLatched\":%s",(unsigned)evening.earliest,(unsigned)evening.latest,(unsigned)evening.threshold,(unsigned)evening.confirmMinutes,eveningLatched()?"true":"false");
-  statusAppend(",\"profileRev\":%lu",(unsigned long)project.crc);
-  statusAppend(",\"windowLux\":%.1f,\"ambientLux\":%.1f,\"spill1\":%lu,\"spill2\":%lu,\"spillCalibrated\":%u,\"lightTest\":%u,\"windowValid\":%s",windowLight,estimatedAmbientLux(),(unsigned long)spillCfg.lux[0],(unsigned long)spillCfg.lux[1],(unsigned)spillCfg.calibrated,(unsigned)lightTestStage,windowLightValid&&luxValid?"true":"false");
-  statusAppend(",\"ambientPercent\":%u,\"lampLux1\":%u,\"lampLux2\":%u,\"plantLux1\":%.1f,\"plantLux2\":%.1f",(unsigned)lightEstimate.ambientPercent,(unsigned)lightEstimate.lampLux[0],(unsigned)lightEstimate.lampLux[1],estimatedPlantLux(1),estimatedPlantLux(2));
-  statusAppend(",\"lampName1\":");statusAppendJsonString(userPrefs.lampNames[0]);statusAppend(",\"lampName2\":");statusAppendJsonString(userPrefs.lampNames[1]);
-  statusAppend(",\"calLux\":%u,\"calTemp\":%.1f,\"calHumidity\":%.1f,\"calPressure\":%.1f",(unsigned)userPrefs.luxPercent,userPrefs.temp10/10.0,userPrefs.humidity10/10.0,userPrefs.pressure10/10.0);
-  statusAppend(",\"resetReason\":");statusAppendJsonString(ESP.getResetReason().c_str());
-  statusAppend(",\"loopMax\":%lu,\"uptime\":%lu,\"wifiReconnects\":%lu,\"eepromCommits\":%lu,\"heapBlock\":%u,\"heapFrag\":%u,\"rssi\":%d,\"seenSensors\":%u,\"panelMask\":%u",(unsigned long)loopMaxMs,(unsigned long)uptimeSeconds,(unsigned long)wifiReconnects,(unsigned long)eepromCommits,(unsigned)heapSampleBlock,(unsigned)heapSampleFrag,stationReady()?WiFi.RSSI():0,(unsigned)seenSensors,(unsigned)panelCfg.hiddenMask);
-  statusAppend(",\"freeHeap\":%u,\"heapLevel\":%u,\"minFreeHeap\":%lu,\"sensorAge\":%lu,\"sensorErrors\":%lu,\"count\":%u",(unsigned)heapSampleFree,(unsigned)heapMonitor.level,(unsigned long)minFreeHeap,(unsigned long)(lastSensorGoodAt?(millis()-lastSensorGoodAt)/1000UL:999999UL),(unsigned long)sensorReadErrors,(unsigned)cfg.plantCount);
-  statusAppend("}");
-  if(statusJsonLength>=sizeof(statusJsonCache)-1)statusJsonLength=0;
-  statusCacheAt=millis();
+  jsonWriter.format(PSTR(",\"oledCountdown\":%u,\"oledBrightness\":%u,\"oledSplash\":%u,\"oledAwake\":%s"),(unsigned)oledCfg.showCountdown,(unsigned)oledCfg.brightness,(unsigned)oledCfg.splash,oledAwake?"true":"false");
+  jsonWriter.format(PSTR(",\"oledPageMode\":%u,\"oledCurrentPage\":%u,\"oledRotateSeconds\":%u,\"oledSleepMinutes\":%u,\"oledNightEnabled\":%u,\"oledNightBrightness\":%u,\"oledNightStart\":%u,\"oledNightEnd\":%u"),(unsigned)oledAdv.pageMode,(unsigned)oledVisiblePage(),(unsigned)oledAdv.rotateSeconds,(unsigned)oledAdv.sleepMinutes,(unsigned)oledAdv.nightEnabled,(unsigned)oledAdv.nightBrightness,(unsigned)oledAdv.nightStart,(unsigned)oledAdv.nightEnd);
+  jsonWriter.format(PSTR(",\"oledTimerSec\":%lu"),(unsigned long)oledSecondsUntilOff(cachedRtcNow));
+  jsonWriter.format(PSTR(",\"oledSize\":%u,\"oledAddress\":%u,\"oledShowIP\":%u,\"oledFlip\":%u,\"oledSkipMissing\":%u"),(unsigned)oledSizeChoice(),(unsigned)oledAddressChoice(),(unsigned)oledShowIP(),(unsigned)oledFlipped(),(unsigned)oledSkipMissing());
+  jsonWriter.format(PSTR(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s"),(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
+  jsonWriter.format(PSTR(",\"eveningEarliest\":%u,\"eveningLatest\":%u,\"eveningThreshold\":%u,\"eveningConfirm\":%u,\"eveningLatched\":%s"),(unsigned)evening.earliest,(unsigned)evening.latest,(unsigned)evening.threshold,(unsigned)evening.confirmMinutes,eveningLatched()?"true":"false");
+  jsonWriter.format(PSTR(",\"profileRev\":%lu"),(unsigned long)project.crc);
+  jsonWriter.format(PSTR(",\"windowLux\":%.1f,\"ambientLux\":%.1f,\"spill1\":%lu,\"spill2\":%lu,\"spillCalibrated\":%u,\"lightTest\":%u,\"windowValid\":%s"),windowLight,estimatedAmbientLux(),(unsigned long)spillCfg.lux[0],(unsigned long)spillCfg.lux[1],(unsigned)spillCfg.calibrated,(unsigned)lightTestStage,windowLightValid&&luxValid?"true":"false");
+  jsonWriter.format(PSTR(",\"ambientPercent\":%u,\"lampLux1\":%u,\"lampLux2\":%u,\"plantLux1\":%.1f,\"plantLux2\":%.1f"),(unsigned)lightEstimate.ambientPercent,(unsigned)lightEstimate.lampLux[0],(unsigned)lightEstimate.lampLux[1],estimatedPlantLux(1),estimatedPlantLux(2));
+  jsonWriter.format(PSTR(",\"lampName1\":"));jsonWriter.jsonString(userPrefs.lampNames[0]);jsonWriter.format(PSTR(",\"lampName2\":"));jsonWriter.jsonString(userPrefs.lampNames[1]);
+  jsonWriter.format(PSTR(",\"calLux\":%u,\"calTemp\":%.1f,\"calHumidity\":%.1f,\"calPressure\":%.1f"),(unsigned)userPrefs.luxPercent,userPrefs.temp10/10.0,userPrefs.humidity10/10.0,userPrefs.pressure10/10.0);
+  jsonWriter.format(PSTR(",\"resetReason\":"));jsonWriter.jsonString(ESP.getResetReason().c_str());
+  jsonWriter.format(PSTR(",\"loopMax\":%lu,\"uptime\":%lu,\"wifiReconnects\":%lu,\"eepromCommits\":%lu,\"heapBlock\":%u,\"heapFrag\":%u,\"rssi\":%d,\"seenSensors\":%u,\"panelMask\":%u"),(unsigned long)loopMaxMs,(unsigned long)uptimeSeconds,(unsigned long)wifiReconnects,(unsigned long)eepromCommits,(unsigned)heapSampleBlock,(unsigned)heapSampleFrag,stationReady()?WiFi.RSSI():0,(unsigned)seenSensors,(unsigned)panelCfg.hiddenMask);
+  jsonWriter.format(PSTR(",\"freeHeap\":%u,\"heapLevel\":%u,\"minFreeHeap\":%lu,\"sensorAge\":%lu,\"sensorErrors\":%lu,\"count\":%u"),(unsigned)heapSampleFree,(unsigned)heapMonitor.level,(unsigned long)minFreeHeap,(unsigned long)(lastSensorGoodAt?(millis()-lastSensorGoodAt)/1000UL:999999UL),(unsigned long)sensorReadErrors,(unsigned)cfg.plantCount);
 }
 size_t formatPlantJson(uint8_t i,char* out,size_t cap){
   Plant &p=cfg.plants[i];
   uint32_t rawPct=p.goalLuxHours?(uint32_t)((uint64_t)p.doseLuxHours*100/p.goalLuxHours):0;
-  int n=snprintf(out,cap,"%s{\"id\":%u,\"active\":%s,\"channel\":%u,\"goal\":%lu,\"dose\":%lu,\"factor\":%.2f,\"percent\":%u,\"name\":\"",i?",":"",(unsigned)p.id,p.active?"true":"false",(unsigned)p.channel,(unsigned long)p.goalLuxHours,(unsigned long)p.doseLuxHours,(double)p.factor,(unsigned)(rawPct>100?100:rawPct));
+  int n=snprintf_P(out,cap,PSTR("%s{\"id\":%u,\"active\":%s,\"channel\":%u,\"goal\":%lu,\"dose\":%lu,\"factor\":%.2f,\"percent\":%u,\"name\":\""),i?",":"",(unsigned)p.id,p.active?"true":"false",(unsigned)p.channel,(unsigned long)p.goalLuxHours,(unsigned long)p.doseLuxHours,(double)p.factor,(unsigned)(rawPct>100?100:rawPct));
   if(n<0||(size_t)n>=cap-4)return 0;size_t pos=n;
   for(size_t j=0;j<sizeof(p.name)&&p.name[j];j++){
     uint8_t c=p.name[j];if(pos+8>=cap)return 0;
     if(c=='"'||c=='\\'){out[pos++]='\\';out[pos++]=c;}
-    else if(c<32){snprintf(out+pos,cap-pos,"\\u%04x",(unsigned)c);pos+=6;}
+    else if(c<32){snprintf_P(out+pos,cap-pos,PSTR("\\u%04x"),(unsigned)c);pos+=6;}
     else out[pos++]=c;
   }
   out[pos++]='"';out[pos++]='}';out[pos]=0;return pos;
 }
 void statusApi(){
-  if(!statusJsonLength){server.send(503,"application/json; charset=utf-8","{\"error\":\"status not ready\"}");return;}
-  if(server.arg("summary")=="1"){server.setContentLength(statusJsonLength);server.send(200,"application/json; charset=utf-8","");server.client().write((const uint8_t*)statusJsonCache,statusJsonLength);return;}
-  // Keep the existing /api/status contract; stream each plant from a small bounded scratch buffer.
-  char row[576];const char prefix[]=",\"plants\":[";
-  size_t len=statusJsonLength-1+sizeof(prefix)-1+2;
-  for(uint8_t i=0;i<cfg.plantCount;i++){size_t n=formatPlantJson(i,row,sizeof(row));if(!n){server.send(503,"application/json","{\"error\":\"plant data overflow\"}");return;}len+=n;}
-  server.setContentLength(len);server.send(200,"application/json; charset=utf-8","");
-  auto client=server.client();
-  if(client.write((const uint8_t*)statusJsonCache,statusJsonLength-1)!=statusJsonLength-1)return;
-  if(client.write((const uint8_t*)prefix,sizeof(prefix)-1)!=sizeof(prefix)-1)return;
-  for(uint8_t i=0;i<cfg.plantCount;i++){size_t n=formatPlantJson(i,row,sizeof(row));if(client.write((const uint8_t*)row,n)!=n)return;}
-  client.write((const uint8_t*)"]}",2);
+  const bool summary=server.arg("summary")=="1";
+  // All fields read already-sampled values. No I2C calls in HTTP context.
+  // Validate rows before sending headers so malformed configuration cannot
+  // produce a successful incomplete document.
+  if(!summary){
+    char row[576];
+    for(uint8_t i=0;i<cfg.plantCount;i++)if(!formatPlantJson(i,row,sizeof(row))){
+      server.send(503,"application/json","{\"error\":\"plant data overflow\"}");return;
+    }
+  }
+  beginJsonResponse();
+  writeStatusFields();
+  if(!summary){
+    jsonWriter.raw(",\"plants\":[",11);
+    char row[576];
+    for(uint8_t i=0;i<cfg.plantCount&&jsonWriter.ok();i++){
+      size_t n=formatPlantJson(i,row,sizeof(row));
+      if(!n){server.client().stop();return;}
+      jsonWriter.raw(row,n);
+    }
+    jsonWriter.raw("]",1);
+  }
+  jsonWriter.raw("}",1);finishJsonResponse();
 }
 
 void errorApi(int code,const String&m){server.send(code,"text/plain; charset=utf-8",m);}
@@ -1111,7 +1105,7 @@ void refreshRtcCache(){
   }
   cachedRtcValid=clockValid;
   if(clockValid&&wasSecond!=cachedRtcNow.second()&&oledVisiblePage()==0)oledRedrawPending=true;
-  if(wasValid!=clockValid||wasSource!=clockSource){statusCacheDirty=true;automationPending=true;oledRedrawPending=true;}
+  if(wasValid!=clockValid||wasSource!=clockSource){automationPending=true;oledRedrawPending=true;}
 }
 
 bool authorizeWeb(){
@@ -1147,7 +1141,7 @@ void applyProject(ProjectProfile next){
     allLightsPaused=true;lightPause.pauseDate=0xFFFFFFFFUL;saveLightPause();
     luxDemand[0]=luxDemand[1]=false;duskTiming=false;doseAt=millis();lightTestStage=0;
   }
-  project=next;projectSavePending=true;statusCacheDirty=true;automationPending=true;oledRedrawPending=true;
+  project=next;projectSavePending=true;automationPending=true;oledRedrawPending=true;
 }
 bool projectNumber(const char* key,long max,uint8_t& out){String s=server.arg(key);long n=s.toInt();if(s!=String(n)||n<0||n>max)return false;out=(uint8_t)n;return true;}
 bool projectString(const char* key,char* out,size_t n){if(!server.hasArg(key))return false;String v=server.arg(key);v.trim();if(v.length()>=n)return false;memset(out,0,n);v.toCharArray(out,n);return projectTextValid(out,n);}
@@ -1166,11 +1160,17 @@ void projectApi(){
     if((next.channels!=project.channels||next.plants!=project.plants)&&server.arg("confirm")!="1"){errorApi(409,"Подтвердите остановку оборудования");return;}
     applyProject(next);memcpy(userPrefs.lampNames,names,sizeof(names));prefsSavePending=true;
   }
-  String j;j.reserve(850);
-  j="{\"title\":\""+escJson(project.title)+"\",\"subtitle\":\""+escJson(project.subtitle)+"\",\"version\":\""+escJson(project.version)+"\",\"plantsLabel\":\""+escJson(project.plantsLabel)+"\",\"scheduleLabel\":\""+escJson(project.scheduleLabel)+"\",\"eventsLabel\":\""+escJson(project.eventsLabel)+"\",\"name1\":\""+escJson(userPrefs.lampNames[0])+"\",\"name2\":\""+escJson(userPrefs.lampNames[1])+"\"";
-  j+=",\"hidden\":"+String(project.hidden)+",\"channels\":"+String(project.channels)+",\"plants\":"+String(project.plants)+",\"icon\":"+String(project.icon)+",\"icon1\":"+String(project.channelIcons[0])+",\"icon2\":"+String(project.channelIcons[1])+",\"wide\":"+String(project.wide)+",\"order\":\"";
-  for(uint8_t i=0;i<4;i++)j+=(char)('0'+project.order[i]);j+="\"}";
-  server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",j);
+  server.sendHeader("Cache-Control","no-store");beginJsonResponse();
+  jsonWriter.format(PSTR("{\"title\":"));jsonWriter.jsonString(project.title);
+  jsonWriter.format(PSTR(",\"subtitle\":"));jsonWriter.jsonString(project.subtitle);
+  jsonWriter.format(PSTR(",\"version\":"));jsonWriter.jsonString(project.version);
+  jsonWriter.format(PSTR(",\"plantsLabel\":"));jsonWriter.jsonString(project.plantsLabel);
+  jsonWriter.format(PSTR(",\"scheduleLabel\":"));jsonWriter.jsonString(project.scheduleLabel);
+  jsonWriter.format(PSTR(",\"eventsLabel\":"));jsonWriter.jsonString(project.eventsLabel);
+  jsonWriter.format(PSTR(",\"name1\":"));jsonWriter.jsonString(userPrefs.lampNames[0]);
+  jsonWriter.format(PSTR(",\"name2\":"));jsonWriter.jsonString(userPrefs.lampNames[1]);
+  jsonWriter.format(PSTR(",\"hidden\":%u,\"channels\":%u,\"plants\":%u,\"icon\":%u,\"icon1\":%u,\"icon2\":%u,\"wide\":%u,\"order\":\"%c%c%c%c\"}"),(unsigned)project.hidden,(unsigned)project.channels,(unsigned)project.plants,(unsigned)project.icon,(unsigned)project.channelIcons[0],(unsigned)project.channelIcons[1],(unsigned)project.wide,'0'+project.order[0],'0'+project.order[1],'0'+project.order[2],'0'+project.order[3]);
+  finishJsonResponse();
 }
 
 void oledViewApi(){
@@ -1181,7 +1181,7 @@ void oledViewApi(){
     uint8_t page=v.toInt();oledSplashUntil=0;oledManualView=page<3;
     if(page<3){oledManualPage=page;oledManualAt=millis();}
     if(page==4)oledSplashUntil=millis()+3500UL;
-    wakeOLED();statusCacheDirty=true;
+    wakeOLED();
   }
   uint32_t elapsed=millis()-oledManualAt;
   uint32_t left=oledManualView&&elapsed<OLED_VIEW_MS?(OLED_VIEW_MS-elapsed+999)/1000:0;
@@ -1193,7 +1193,7 @@ void oledViewApi(){
 // Nonblocking, controller-owned calibration. The browser only starts, observes and cancels.
 void stopLightTest(uint8_t result,uint8_t error){
   accountRelays();allOff();lightTestStage=result;lightTestError=error;
-  windowLightValid=false;lightSwitchAt=millis();doseAt=millis();statusCacheDirty=true;automationPending=true;
+  windowLightValid=false;lightSwitchAt=millis();doseAt=millis();automationPending=true;
 }
 uint8_t testPhaseMask(){
   if(lightTestStage==2)return lightTestMask&1;
@@ -1204,7 +1204,7 @@ uint8_t testPhaseMask(){
 void beginLightPhase(uint32_t now){
   const uint8_t mask=testPhaseMask();
   for(uint8_t i=0;i<2;i++)setRelay(i,(mask&(1U<<i))!=0);
-  lightTestPhaseAt=now;lightTestSeq=lightSampleSeq;lightTestCount=0;lightTestSum=0;lightTestMin=100000;lightTestMax=0;statusCacheDirty=true;
+  lightTestPhaseAt=now;lightTestSeq=lightSampleSeq;lightTestCount=0;lightTestSum=0;lightTestMin=100000;lightTestMax=0;
 }
 void lightTestTick(uint32_t now){
   if(!lightTestActive())return;
@@ -1242,13 +1242,13 @@ void lightTestApi(){
       String v=server.arg("mask");if(v!="1"&&v!="2"&&v!="3"){errorApi(400,"Выберите лампы");return;}
       accountRelays();uint8_t mask=v.toInt();if(!project.plants||(mask&project.channels)!=mask){errorApi(423,"Модуль растений или выбранный канал отключён");return;}
       for(uint8_t i=0;i<2;i++)if((mask&(1U<<i))&&smartCfg.maxMinutes[i]&&smartCfg.dailySeconds[i]+25UL>smartCfg.maxMinutes[i]*60UL){errorApi(409,"Недостаточно времени до суточного лимита");return;}
-      memset(lightTestValues,0,sizeof(lightTestValues));lightTestSpill[0]=lightTestSpill[1]=0;lightTestMask=mask;lightTestStage=1;lightTestError=0;lightTestAt=lightTestBeat=millis();lightTestPhaseAt=0;windowLightValid=false;statusCacheDirty=true;
+      memset(lightTestValues,0,sizeof(lightTestValues));lightTestSpill[0]=lightTestSpill[1]=0;lightTestMask=mask;lightTestStage=1;lightTestError=0;lightTestAt=lightTestBeat=millis();lightTestPhaseAt=0;windowLightValid=false;
     }else if(cmd=="apply"){
       if(lightTestStage!=8||otaBusy||pendingReboot){errorApi(409,"Нет завершённого измерения или контроллер занят");return;}
       String av=server.arg("ambientPercent"),l1=server.arg("lampLux1"),l2=server.arg("lampLux2");long ambient=av.toInt(),lamp1=l1.toInt(),lamp2=l2.toInt();if(av!=String(ambient)||l1!=String(lamp1)||l2!=String(lamp2)||ambient<0||ambient>100||lamp1<0||lamp1>30000||lamp2<0||lamp2>30000){errorApi(400,"Проверьте параметры света у растений");return;}
       lightEstimate.ambientPercent=ambient;lightEstimate.lampLux[0]=lamp1;lightEstimate.lampLux[1]=lamp2;saveLightEstimateSettings();
       for(uint8_t i=0;i<2;i++)if(lightTestMask&(1U<<i))spillCfg.lux[i]=lightTestSpill[i];
-      spillCfg.calibrated|=lightTestMask;spillSavePending=true;lightTestStage=0;windowLightValid=false;luxDemand[0]=luxDemand[1]=false;statusCacheDirty=true;
+      spillCfg.calibrated|=lightTestMask;spillSavePending=true;lightTestStage=0;windowLightValid=false;luxDemand[0]=luxDemand[1]=false;
     }else{errorApi(400,"Неизвестная команда");return;}
   }else if(lightTestActive())lightTestBeat=millis();
   char json[240];snprintf(json,sizeof(json),"{\"stage\":%u,\"error\":%u,\"mask\":%u,\"sample\":%.0f,\"base\":%.0f,\"spill1\":%lu,\"spill2\":%lu}",(unsigned)lightTestStage,(unsigned)lightTestError,(unsigned)lightTestMask,rawLight,lightTestValues[0],(unsigned long)lightTestSpill[0],(unsigned long)lightTestSpill[1]);
@@ -1303,7 +1303,7 @@ void historyApi(){
     return snprintf(row,cap,"%s[%lu,%u,%d,%u,%u,%u]",i?",":"",(unsigned long)h.up,(unsigned)h.lux10,(int)h.temp10,(unsigned)h.humidity,(unsigned)h.pressure,(unsigned)h.mask);
   });
 }
-void relayCommand(){statusCacheDirty=true;if(otaBusy||pendingReboot||factoryResetPending||networkTesting||networkRequested||offlineRequested){errorApi(409,"Контроллер занят");return;}String channelArg=server.arg("ch");if(channelArg!="1"&&channelArg!="2"){errorApi(400,"Канал должен быть 1 или 2");return;}int ch=channelArg.toInt();String action=server.arg("state");if(!channelEnabled(ch-1)&&action!="OFF"){errorApi(423,"Канал отключён администратором");return;}if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}accountRelays();if(action=="ON"&&relayCapReached(ch-1)){errorApi(409,"Суточный лимит достигнут");return;}long duration=0;if(server.hasArg("minutes")){String v=server.arg("minutes");duration=v.toInt();if(String(duration)!=v||duration<0||duration>120){errorApi(400,"Таймер 0–120 минут");return;}}setManualOverride(ch-1,action=="ON");manualTimerMs[ch-1]=0;if(action=="ON"&&duration){manualTimerAt[ch-1]=millis();manualTimerMs[ch-1]=(uint32_t)duration*60000UL;relayManualUntil[ch-1]=0;}setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(duration?"; по таймеру.":clockValid?"; до ближайшего события расписания.":"; без времени — до команды Авто."));}
+void relayCommand(){if(otaBusy||pendingReboot||factoryResetPending||networkTesting||networkRequested||offlineRequested){errorApi(409,"Контроллер занят");return;}String channelArg=server.arg("ch");if(channelArg!="1"&&channelArg!="2"){errorApi(400,"Канал должен быть 1 или 2");return;}int ch=channelArg.toInt();String action=server.arg("state");if(!channelEnabled(ch-1)&&action!="OFF"){errorApi(423,"Канал отключён администратором");return;}if(allLightsPaused&&action=="ON"){errorApi(423,"Сначала снимите общую блокировку ламп на главном экране.");return;}if(action=="AUTO"){clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain","Автоматический режим включён.");return;}if(action!="ON"&&action!="OFF"){errorApi(400,"Неизвестное состояние реле.");return;}accountRelays();if(action=="ON"&&relayCapReached(ch-1)){errorApi(409,"Суточный лимит достигнут");return;}long duration=0;if(server.hasArg("minutes")){String v=server.arg("minutes");duration=v.toInt();if(String(duration)!=v||duration<0||duration>120){errorApi(400,"Таймер 0–120 минут");return;}}setManualOverride(ch-1,action=="ON");manualTimerMs[ch-1]=0;if(action=="ON"&&duration){manualTimerAt[ch-1]=millis();manualTimerMs[ch-1]=(uint32_t)duration*60000UL;relayManualUntil[ch-1]=0;}setRelay(ch-1,action=="ON");server.send(200,"text/plain",String("Ручное управление: реле ")+ch+" "+(action=="ON"?"ВКЛ":"ВЫКЛ")+(duration?"; по таймеру.":clockValid?"; до ближайшего события расписания.":"; без времени — до команды Авто."));}
 bool haAccess(){
   if(!setupFinished||!stationReady()||!haSettings.enabled){errorApi(503,"Home Assistant disabled or network unavailable");return false;}
   if(!validHaKey(haSettings.key)||server.header("X-Lunny-HA")!=haSettings.key){errorApi(403,"Invalid integration key");return false;}
@@ -1318,10 +1318,10 @@ void haConfig(){
     if(enabled!="0"&&enabled!="1"){errorApi(400,"Неверное состояние");return;}
     if(key.length()){if(key.length()!=32||!validHaKey(key.c_str())){errorApi(400,"Неверный ключ");return;}key.toCharArray(haSettings.key,sizeof(haSettings.key));}
     if(enabled=="1"&&!validHaKey(haSettings.key)){errorApi(400,"Создайте ключ подключения");return;}
-    haSettings.enabled=enabled=="1";haSeen=false;haSavePending=true;statusCacheDirty=true;
+    haSettings.enabled=enabled=="1";haSeen=false;haSavePending=true;
   }
   char out[180];
-  snprintf(out,sizeof(out),"{\"enabled\":%s,\"key\":\"%s\",\"ready\":%s,\"seen\":%s,\"age\":%lu}",haSettings.enabled?"true":"false",validHaKey(haSettings.key)?haSettings.key:"",stationReady()?"true":"false",haSeen?"true":"false",(unsigned long)(haSeen?(millis()-haLastSeen)/1000UL:0));
+  snprintf_P(out,sizeof(out),PSTR("{\"enabled\":%s,\"key\":\"%s\",\"ready\":%s,\"seen\":%s,\"age\":%lu}"),haSettings.enabled?"true":"false",validHaKey(haSettings.key)?haSettings.key:"",stationReady()?"true":"false",haSeen?"true":"false",(unsigned long)(haSeen?(millis()-haLastSeen)/1000UL:0));
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
 }
 void haStatus(){
@@ -1329,7 +1329,7 @@ void haStatus(){
   if(otaBusy||pendingReboot||factoryResetPending){errorApi(503,"Controller busy");return;}
   if(server.arg("test")!="1"){haSeen=true;haLastSeen=millis();}
   char out[640];
-  int n=snprintf(out,sizeof(out),"{\"id\":\"%06lx\",\"api\":1,\"lux\":%.1f,\"luxValid\":%s,\"windowLux\":%.1f,\"windowValid\":%s,\"temperature\":%.1f,\"humidity\":%.1f,\"ahtValid\":%s,\"pressure\":%.1f,\"bmpValid\":%s,\"r1\":%s,\"r2\":%s,\"enabled1\":%s,\"enabled2\":%s,\"manual1\":%s,\"manual2\":%s,\"paused\":%s,\"used1\":%lu,\"used2\":%lu,\"rssi\":%d,\"heap\":%u,\"uptime\":%lu}",
+  int n=snprintf_P(out,sizeof(out),PSTR("{\"id\":\"%06lx\",\"api\":1,\"lux\":%.1f,\"luxValid\":%s,\"windowLux\":%.1f,\"windowValid\":%s,\"temperature\":%.1f,\"humidity\":%.1f,\"ahtValid\":%s,\"pressure\":%.1f,\"bmpValid\":%s,\"r1\":%s,\"r2\":%s,\"enabled1\":%s,\"enabled2\":%s,\"manual1\":%s,\"manual2\":%s,\"paused\":%s,\"used1\":%lu,\"used2\":%lu,\"rssi\":%d,\"heap\":%u,\"uptime\":%lu}"),
     (unsigned long)ESP.getChipId(),luxValid?luxNow:0.0f,sensorOK&&luxValid?"true":"false",windowLightValid&&luxValid?windowLight:0.0f,windowLightValid&&luxValid?"true":"false",ahtDataValid?airTempC:0.0f,ahtDataValid?airHumidity:0.0f,ahtOK&&ahtDataValid?"true":"false",bmpDataValid?pressureHpa:0.0f,bmpOK&&bmpDataValid?"true":"false",relayState[0]?"true":"false",relayState[1]?"true":"false",channelEnabled(0)?"true":"false",channelEnabled(1)?"true":"false",relayManual[0]?"true":"false",relayManual[1]?"true":"false",allLightsPaused?"true":"false",(unsigned long)(smartCfg.dailySeconds[0]/60UL),(unsigned long)(smartCfg.dailySeconds[1]/60UL),WiFi.RSSI(),(unsigned)ESP.getFreeHeap(),(unsigned long)uptimeSeconds);
   if(n<0||n>=(int)sizeof(out)){errorApi(503,"Status overflow");return;}
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
@@ -1352,7 +1352,7 @@ void setupApi(){
    if(values[0]<25||values[0]>200||floorf(values[0])!=values[0]||fabsf(values[1])>10||fabsf(values[2])>20||fabsf(values[3])>50){errorApi(400,"Проверьте пределы поправок");return;}
    memset(userPrefs.lampNames,0,sizeof(userPrefs.lampNames));n1.toCharArray(userPrefs.lampNames[0],48);n2.toCharArray(userPrefs.lampNames[1],48);
    userPrefs.luxPercent=(uint16_t)values[0];userPrefs.temp10=lroundf(values[1]*10);userPrefs.humidity10=lroundf(values[2]*10);userPrefs.pressure10=lroundf(values[3]*10);
-   prefsSavePending=true;luxValid=false;ahtDataValid=false;bmpDataValid=false;luxDemand[0]=luxDemand[1]=false;automationPending=true;statusCacheDirty=true;
+   prefsSavePending=true;luxValid=false;ahtDataValid=false;bmpDataValid=false;luxDemand[0]=luxDemand[1]=false;automationPending=true;
    server.send(200,"text/plain; charset=utf-8","Параметры приняты. Измерения обновятся.");
  });
  server.on("/api/factory-reset",HTTP_POST,[]{
@@ -1366,7 +1366,7 @@ void setupApi(){
  server.on("/api/backup",HTTP_GET,backupExport);server.on("/api/backup",HTTP_POST,backupImport);
  server.on("/",HTTP_GET,[]{if(!setupFinished){server.sendHeader("Cache-Control","no-store");sendHtmlPage(1);return;}if(!authorizeWeb())return;sendHtmlPage(0);});
  server.on("/api/status",HTTP_GET,[]{if(!authorizeWeb())return;statusApi();});
- server.on("/api/lights",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String action=server.arg("state");if(action=="OFF"){
+ server.on("/api/lights",HTTP_POST,[]{if(!authorizeWeb())return;String action=server.arg("state");if(action=="OFF"){
    allLightsPaused=true;lightPause.pauseDate=(clockValid)?dateKey(cachedRtcNow):0xFFFFFFFFUL;
    clearManualOverride(0);clearManualOverride(1);luxDemand[0]=luxDemand[1]=false;allOff();relayAccountingAt=millis();saveLightPause();
    server.send(200,"text/plain; charset=utf-8","Обе фитолампы выключены. Автоматика остановлена до следующего дня.");return;
@@ -1374,13 +1374,7 @@ void setupApi(){
    allLightsPaused=false;lightPause.pauseDate=0;saveLightPause();clearManualOverride(0);clearManualOverride(1);luxDemand[0]=luxDemand[1]=false;automationPending=true;
    server.send(200,"text/plain; charset=utf-8",String((!clockValid||!sensorOK||!luxValid)?"Блокировка снята. Реле останутся выключенными до восстановления времени и датчика света.":"Блокировка снята. Управление возвращено расписанию."));return;
   }errorApi(400,"Неизвестная команда управления лампами.");});
- server.on("/api/week",HTTP_GET,[]{if(!authorizeWeb())return;server.send(200,"application/json",String("{\"days1\":")+String(weekCfg.days[0])+",\"days2\":"+String(weekCfg.days[1])+"}");});
- server.on("/api/smart",HTTP_GET,[]{if(!authorizeWeb())return;String j="{\"on1\":"+String(smartCfg.luxOn[0])+",\"on2\":"+String(smartCfg.luxOn[1])+",\"off1\":"+String(smartCfg.luxOff[0])+",\"off2\":"+String(smartCfg.luxOff[1])+",\"max1\":"+String(smartCfg.maxMinutes[0])+",\"max2\":"+String(smartCfg.maxMinutes[1])+",\"used1\":"+String(smartCfg.dailySeconds[0]/60UL)+",\"used2\":"+String(smartCfg.dailySeconds[1]/60UL)+"}";server.send(200,"application/json",j);});
- server.on("/api/smart",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long on=server.arg("luxOn").toInt(),off=server.arg("luxOff").toInt(),cap=server.arg("maxMinutes").toInt();int mode=server.arg("mode").toInt();if(ch<1||ch>2||on<50||on>30000||off<=on||off>40000||cap<0||cap>1440||(mode<0||mode>2)){errorApi(400,"Проверьте пороги освещённости и суточный лимит");return;}uint8_t i=ch-1;if(!project.plants&&mode!=1){errorApi(423,"Модуль растений отключён — выберите расписание");return;}if(mode==2&&(cfg.channels[i].startHour*60U+cfg.channels[i].startMinute>evening.latest||cfg.channels[i].endHour*60U+cfg.channels[i].endMinute<=evening.latest)){errorApi(400,"Интервал должен включать крайнее время досвета");return;}smartCfg.luxOn[i]=(uint16_t)on;smartCfg.luxOff[i]=(uint16_t)off;smartCfg.maxMinutes[i]=(uint16_t)cap;cfg.channels[i].mode=(uint8_t)mode;luxDemand[i]=false;saveSmartSettings();persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Режим и параметры канала сохранены.");});
- server.on("/api/week",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127){errorApi(400,"Проверьте дни недели");return;}weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);automationPending=true;server.send(200,"text/plain; charset=utf-8","Дни работы сохранены.");});
-  server.on("/api/panels",HTTP_GET,[]{if(!authorizeWeb())return;server.send(200,"application/json",String("{\"mask\":")+String(panelCfg.hiddenMask)+",\"valid\":"+(panelSettingsValid?"true":"false")+"}");});
- server.on("/api/panels",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;long m=server.arg("mask").toInt();if(m<0||m>4095){errorApi(400,"Неверные настройки панелей");return;}schedulePanelSettingsSave((uint16_t)m);server.send(200,"text/plain; charset=utf-8","Настройки панелей приняты.");});
- server.on("/api/oled",HTTP_POST,[]{statusCacheDirty=true;
+ server.on("/api/oled",HTTP_POST,[]{
    if(!authorizeWeb())return;
    int show=server.arg("countdown").toInt(),b=server.arg("brightness").toInt(),sp=server.arg("splash").toInt();
    if(!server.hasArg("countdown")||!server.hasArg("brightness")||!server.hasArg("splash")||(show!=0&&show!=1)||b<1||b>255||(sp!=0&&sp!=1)){
@@ -1415,15 +1409,15 @@ void setupApi(){
   for(uint8_t i=0;i<5;i++){String x=server.arg(keys[i]);v[i]=x.toInt();long max=i==0?100:i<3?30000:99999;if(x!=String(v[i])||v[i]<0||v[i]>max){errorApi(400,"Проверьте значения модели света");return;}}
   lightEstimate.ambientPercent=v[0];lightEstimate.lampLux[0]=v[1];lightEstimate.lampLux[1]=v[2];
   for(uint8_t i=0;i<2;i++)if(spillCfg.lux[i]!=(uint32_t)v[3+i]){spillCfg.lux[i]=v[3+i];spillCfg.calibrated&=~(1U<<i);spillSavePending=true;}
-  windowLightValid=false;luxDemand[0]=luxDemand[1]=false;saveLightEstimateSettings();statusCacheDirty=true;server.send(200,"text/plain; charset=utf-8","Модель света сохранена");
+  windowLightValid=false;luxDemand[0]=luxDemand[1]=false;saveLightEstimateSettings();server.send(200,"text/plain; charset=utf-8","Модель света сохранена");
  });
  server.on("/api/oled/view",HTTP_GET,oledViewApi);server.on("/api/oled/view",HTTP_POST,oledViewApi);
- server.on("/api/oled/wake",HTTP_POST,[]{statusCacheDirty=true;
+ server.on("/api/oled/wake",HTTP_POST,[]{
    if(!authorizeWeb())return;
    if(oledOK)wakeOLED();
    server.send(200,"text/plain; charset=utf-8","Команда включения экрана принята.");
  });
- server.on("/api/plant/add",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;
+ server.on("/api/plant/add",HTTP_POST,[]{if(!authorizeWeb())return;
   if(cfg.plantCount>=MAX_PLANTS){errorApi(507,"Достигнут лимит растений");return;}
   String name=server.arg("name");name.trim();
   long goal=server.arg("goal").toInt();
@@ -1439,18 +1433,18 @@ void setupApi(){
   p.goalLuxHours=(uint32_t)goal;p.factor=factor;
   name.toCharArray(p.name,sizeof(p.name));persist();server.send(200,"text/plain","OK");
 });
- server.on("/api/plant/edit",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int id=server.arg("id").toInt();for(uint8_t i=0;i<cfg.plantCount;i++){Plant&p=cfg.plants[i];if(p.id!=id)continue;String n=server.arg("name");n.trim();long g=server.arg("goal").toInt();float f=server.arg("factor").toFloat();int ch=server.arg("channel").toInt();int a=server.arg("active").toInt();if(!n.length()||n.length()>=sizeof(p.name)||g<1000||g>2000000||!isfinite(f)||f<0.2f||f>5||ch<1||ch>2||(a!=0&&a!=1)){errorApi(400,"Проверьте параметры растения");return;}n.toCharArray(p.name,sizeof(p.name));p.goalLuxHours=g;p.factor=f;p.channel=ch;p.active=a;persist();server.send(200,"text/plain","OK");return;}errorApi(404,"Растение не найдено");});
- server.on("/api/plant/delete",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int id=server.arg("id").toInt();for(uint8_t i=0;i<cfg.plantCount;i++)if(cfg.plants[i].id==id){for(uint8_t k=i;k+1<cfg.plantCount;k++){cfg.plants[k]=cfg.plants[k+1];doseRemainder[k]=doseRemainder[k+1];}cfg.plantCount--;doseRemainder[cfg.plantCount]=0;persist();server.send(200,"text/plain","OK");return;}errorApi(404,"Растение не найдено");});
+ server.on("/api/plant/edit",HTTP_POST,[]{if(!authorizeWeb())return;int id=server.arg("id").toInt();for(uint8_t i=0;i<cfg.plantCount;i++){Plant&p=cfg.plants[i];if(p.id!=id)continue;String n=server.arg("name");n.trim();long g=server.arg("goal").toInt();float f=server.arg("factor").toFloat();int ch=server.arg("channel").toInt();int a=server.arg("active").toInt();if(!n.length()||n.length()>=sizeof(p.name)||g<1000||g>2000000||!isfinite(f)||f<0.2f||f>5||ch<1||ch>2||(a!=0&&a!=1)){errorApi(400,"Проверьте параметры растения");return;}n.toCharArray(p.name,sizeof(p.name));p.goalLuxHours=g;p.factor=f;p.channel=ch;p.active=a;persist();server.send(200,"text/plain","OK");return;}errorApi(404,"Растение не найдено");});
+ server.on("/api/plant/delete",HTTP_POST,[]{if(!authorizeWeb())return;int id=server.arg("id").toInt();for(uint8_t i=0;i<cfg.plantCount;i++)if(cfg.plants[i].id==id){for(uint8_t k=i;k+1<cfg.plantCount;k++){cfg.plants[k]=cfg.plants[k+1];doseRemainder[k]=doseRemainder[k+1];}cfg.plantCount--;doseRemainder[cfg.plantCount]=0;persist();server.send(200,"text/plain","OK");return;}errorApi(404,"Растение не найдено");});
  // Single validated schedule command: all fields are applied together and committed once.
  server.on("/api/evening",HTTP_POST,[]{if(!authorizeWeb())return;
    const char* keys[]={"earliest","latest","threshold","confirm"};long v[4];
    for(uint8_t i=0;i<4;i++){String x=server.arg(keys[i]);v[i]=x.toInt();if(x!=String(v[i])){errorApi(400,"Введите параметры сумерек");return;}}
    if(v[0]<0||v[0]>=v[1]||v[1]>=1440||v[2]<20||v[2]>5000||v[3]<1||v[3]>60){errorApi(400,"Проверьте время, порог и выдержку");return;}
    for(uint8_t ch=0;ch<2;ch++)if(cfg.channels[ch].mode==2){const ChannelConfig& c=cfg.channels[ch];if(c.startHour*60U+c.startMinute>v[1]||c.endHour*60U+c.endMinute<=v[1]){errorApi(400,"Крайнее время должно входить в расписание вечерних ламп");return;}}
-   evening.earliest=v[0];evening.latest=v[1];evening.threshold=v[2];evening.confirmMinutes=v[3];duskTiming=false;eveningSavePending=true;statusCacheDirty=true;automationPending=true;
+   evening.earliest=v[0];evening.latest=v[1];evening.threshold=v[2];evening.confirmMinutes=v[3];duskTiming=false;eveningSavePending=true;automationPending=true;
    server.send(200,"text/plain; charset=utf-8","Настройки сумерек сохранены. Уже начатый вечерний цикл не сбрасывается.");
  });
- server.on("/api/schedule",HTTP_POST,[]{statusCacheDirty=true;
+ server.on("/api/schedule",HTTP_POST,[]{
    if(!authorizeWeb())return;
    const char* required[]={"ch","start","end","days","luxOn","luxOff","maxMinutes","mode"};
    for(uint8_t k=0;k<8;k++)if(!server.hasArg(required[k])||server.arg(required[k]).length()==0){errorApi(400,"Заполните все поля расписания");return;}
@@ -1470,10 +1464,9 @@ void setupApi(){
    saveWeeklySettings();saveSmartSettings();persist();automationPending=true;
    server.send(200,"text/plain; charset=utf-8","Расписание и параметры досвета приняты вместе.");
  });
- server.on("/api/channel",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;int ch=server.arg("ch").toInt();long days=server.arg("days").toInt();if(ch<1||ch>2||days<0||days>127||String(days)!=server.arg("days")){errorApi(400,"Проверьте канал и дни недели");return;}ChannelConfig&c=cfg.channels[ch-1];uint8_t sh,sm,eh,em;if(!parseTime(server.arg("start"),sh,sm)||!parseTime(server.arg("end"),eh,em)){errorApi(400,"Неверное расписание");return;}if(c.mode==2&&((uint16_t)sh*60U+sm>evening.latest||(uint16_t)eh*60U+em<=evening.latest)){errorApi(400,"Интервал должен включать крайнее время досвета");return;}c.startHour=sh;c.startMinute=sm;c.endHour=eh;c.endMinute=em;weekCfg.days[ch-1]=(uint8_t)days;saveWeeklySettings();clearManualOverride(ch-1);persist();automationPending=true;server.send(200,"text/plain; charset=utf-8","Время и дни расписания сохранены.");});
  server.on("/api/relay",HTTP_POST,[]{if(authorizeWeb())relayCommand();});
- server.on("/api/clockmode",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;String v=server.arg("mode");if(v!="0"&&v!="1"&&v!="2"&&v!="3"){errorApi(400,"Выберите источник времени");return;}clockCfg.mode=v.toInt();saveClockSettings();clockModePending=true;server.send(200,"text/plain; charset=utf-8","Источник времени сохранён.");});
- server.on("/api/timezone",HTTP_POST,[]{statusCacheDirty=true;
+ server.on("/api/clockmode",HTTP_POST,[]{if(!authorizeWeb())return;String v=server.arg("mode");if(v!="0"&&v!="1"&&v!="2"&&v!="3"){errorApi(400,"Выберите источник времени");return;}clockCfg.mode=v.toInt();saveClockSettings();clockModePending=true;server.send(200,"text/plain; charset=utf-8","Источник времени сохранён.");});
+ server.on("/api/timezone",HTTP_POST,[]{
   if(!authorizeWeb())return;
   String tz=server.arg("tz");
   if(tz.length()<3||tz.length()>=sizeof(cfg.timezone)){errorApi(400,"Неверный часовой пояс");return;}
@@ -1484,7 +1477,7 @@ void setupApi(){
   ntpSynced=false;
   server.send(200,"text/plain; charset=utf-8","Часовой пояс сохранён. Часовой пояс применяется к сетевому времени. DS3231 и ручные часы не переводятся автоматически.");
  });
- server.on("/api/clock",HTTP_POST,[]{statusCacheDirty=true;
+ server.on("/api/clock",HTTP_POST,[]{
   if(!authorizeWeb())return;
   if(clockCfg.mode==3&&!rtcOK){errorApi(409,"DS3231 не установлен. Выберите автоматический источник или внутренние часы.");return;}
   // Only an explicitly entered local date/time is accepted.
@@ -1499,7 +1492,7 @@ void setupApi(){
   pendingClockSet=true;
   server.send(200,"text/plain; charset=utf-8","Команда установки времени принята. Часы будут обновлены контроллером.");
  });
- server.on("/api/reboot",HTTP_POST,[]{statusCacheDirty=true;if(!authorizeWeb())return;if(pendingReboot){errorApi(409,"Перезагрузка уже запланирована");return;}pendingReboot=true;pendingRebootAt=millis()+300UL;server.send(200,"text/plain; charset=utf-8","Перезагрузка запланирована.");});
+ server.on("/api/reboot",HTTP_POST,[]{if(!authorizeWeb())return;if(pendingReboot){errorApi(409,"Перезагрузка уже запланирована");return;}pendingReboot=true;pendingRebootAt=millis()+300UL;server.send(200,"text/plain; charset=utf-8","Перезагрузка запланирована.");});
  server.onNotFound([]{if(!authorizeWeb())return;errorApi(404,"Не найдено");});server.begin();
 }
 
@@ -1545,11 +1538,10 @@ void setup(){
   setupApi();
   refreshRtcCache();
   sampleHeap(millis());
-  statusCacheRebuild();
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v19.0.6 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v19.0.7 beta / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 void recoverSensors(uint32_t now){
   if(otaBusy||now-sensorRetryAt<5000UL)return;
@@ -1576,7 +1568,7 @@ void loop(){
   if(clockModePending){clockModePending=false;if(clockValid)seedSoftwareClock(cachedRtcNow);rtcCacheAt=0;checkNtp();refreshRtcCache();}
   if(pendingClockSet){
     pendingClockSet=false;
-    if(rtcOK){Wire.beginTransmission(0x68);if(Wire.endTransmission()==0){rtc.adjust(pendingClockValue);rtcTimeValid=true;}}seedSoftwareClock(pendingClockValue);rtcCacheAt=0;refreshRtcCache();statusCacheDirty=true;automationPending=true;
+    if(rtcOK){Wire.beginTransmission(0x68);if(Wire.endTransmission()==0){rtc.adjust(pendingClockValue);rtcTimeValid=true;}}seedSoftwareClock(pendingClockValue);rtcCacheAt=0;refreshRtcCache();automationPending=true;
   }
   if(finishRequested&&!pendingClockSet){
     finishRequested=false;
@@ -1588,10 +1580,9 @@ void loop(){
   }
   if(automationPending){automationPending=false;automation();}
   if(pendingReboot&&(long)(now-pendingRebootAt)>=0){ESP.restart();}
-  if(now-statusCacheAt>=STATUS_CACHE_INTERVAL_MS)statusCacheRebuild();
   if(panelSettingsDirty && now-panelSettingsChangedAt>=2000UL)savePanelSettings();
   // Apply queued OLED commands only in the Arduino loop task (CONT context).
-  if(oledReinitPending){oledReinitPending=false;initOLED();statusCacheDirty=true;}
+  if(oledReinitPending){oledReinitPending=false;initOLED();}
   if(oledWakePending){
     oledWakePending=false;
     if(oledOK){oled.ssd1306_command(SSD1306_DISPLAYON);oledFrameValid=false;oledRedrawPending=true;}
@@ -1603,11 +1594,11 @@ void loop(){
       oledBrightnessPending=false;oled.ssd1306_command(SSD1306_SETCONTRAST);oled.ssd1306_command(desired);oledEffectiveContrast=desired;
     }
     if(oledAwake&&!(apActive&&!setupFinished)&&oledAdv.sleepMinutes>0&&now-oledLastActivity>=(uint32_t)oledAdv.sleepMinutes*60000UL){
-      oled.ssd1306_command(SSD1306_DISPLAYOFF);oledAwake=false;statusCacheDirty=true;
+      oled.ssd1306_command(SSD1306_DISPLAYOFF);oledAwake=false;
     }
-    if(oledManualView&&(uint32_t)(now-oledManualAt)>=OLED_VIEW_MS){oledManualView=false;oledPageAt=now;oledRedrawPending=true;statusCacheDirty=true;}
+    if(oledManualView&&(uint32_t)(now-oledManualAt)>=OLED_VIEW_MS){oledManualView=false;oledPageAt=now;oledRedrawPending=true;}
     if(oledAwake&&!oledManualView&&oledAdv.pageMode==3&&now-oledPageAt>=(uint32_t)oledAdv.rotateSeconds*1000UL){
-      do{oledPage=(oledPage+1)%3;}while(!oledPageAvailable(oledPage));oledPageAt=now;oledRedrawPending=true;statusCacheDirty=true;
+      do{oledPage=(oledPage+1)%3;}while(!oledPageAvailable(oledPage));oledPageAt=now;oledRedrawPending=true;
     }
   }
   if(oledRedrawPending){oledRedrawPending=false;oledAt=now;updateOLED();}
@@ -1643,6 +1634,5 @@ void loop(){
   // A 2-second refresh is sufficient for minute-resolution time/IP/countdown.
   if(now-oledAt>=(oledVisiblePage()==0?1000UL:2000UL)){oledAt=now;updateOLED();}
   networkTick();checkNtp();eventTick();historyTick();
-  if(statusCacheDirty){statusCacheDirty=false;statusCacheRebuild();}
   yield();
 }

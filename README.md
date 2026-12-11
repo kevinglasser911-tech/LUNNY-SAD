@@ -7,7 +7,7 @@
 Контроллер домашней оранжереи на NodeMCU ESP8266. Управляет двумя фитолампами, приблизительно оценивает световую норму растений и показывает микроклимат. Всё управление — в браузере телефона или компьютера, без облака и отдельного приложения.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Версия-v19.0.6_beta-357b54?style=flat-square" alt="v19.0.6 beta">
+  <img src="https://img.shields.io/badge/Версия-v19.0.7_beta-357b54?style=flat-square" alt="v19.0.7 beta">
   <img src="https://img.shields.io/badge/Плата-ESP8266-344b56?style=flat-square" alt="ESP8266">
   <a href="https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/workflows/web-installer.yml"><img src="https://github.com/kevinglasser911-tech/LUNNY-SAD/actions/workflows/web-installer.yml/badge.svg" alt="Сборка и публикация"></a>
 </p>
@@ -144,7 +144,7 @@
 
 ### Альтернативная установка через ESP Tool
 
-1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v19.0.6-beta.bin`.
+1. Скачайте [полную прошивку BIN](https://kevinglasser911-tech.github.io/LUNNY-SAD/#download-title). Для этой сборки достаточно одного файла. В имени BIN автоматически указывается версия, например `lunny-sad-esp8266-v19.0.7-beta.bin`.
 2. Откройте [официальный ESP Tool](https://espressif.github.io/esptool-js/) на компьютере в Chrome или Edge. Подключите плату по USB с отключённой силовой нагрузкой.
 3. Выберите скорость 115200, нажмите Connect и выберите COM-порт. Проверьте, что определён ESP8266.
 4. В Program выберите BIN, укажите Flash Address `0x0000`. Оставьте параметры Flash без изменения (Keep, если доступны); для сохранения настроек не включайте Erase all.
@@ -187,6 +187,7 @@
 <details>
 <summary><strong>Технические подробности и ограничения</strong></summary>
 
+- JSON состояния и профиля передаётся небольшими блоками без постоянного буфера на 4 КБ. Устаревшие внутренние HTTP-маршруты `/api/week`, `/api/smart`, `/api/panels`, `/api/channel` заменены актуальными `/api/status`, `/api/schedule` и `/api/project`. API Home Assistant не изменён.
 - Графики: 48 получасовых отсчётов. Журнал: 24 события. Оба хранятся в RAM и очищаются при перезапуске.
 - Резервная копия не содержит пароли Wi-Fi и текущую дозу растений. После восстановления световая доза растений сбрасывается.
 - Суточная норма выражена в лк·ч и является ориентиром. При отключении питания возможна потеря последних минут накопления.

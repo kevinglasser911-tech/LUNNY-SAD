@@ -48,6 +48,6 @@ void backupImport(){
   memcpy(cfg.timezone,b->timezone,sizeof(cfg.timezone));memcpy(cfg.channels,b->channels,sizeof(cfg.channels));oledCfg=b->oledSettings;oledAdv=b->advanced;weekCfg=b->week;lightEstimate=b->estimate;clockCfg.mode=b->clockMode;userPrefs=b->prefs;prefsSavePending=true;
   memcpy(smartCfg.luxOn,b->luxOn,sizeof(smartCfg.luxOn));memcpy(smartCfg.luxOff,b->luxOff,sizeof(smartCfg.luxOff));memcpy(smartCfg.maxMinutes,b->maxMinutes,sizeof(smartCfg.maxMinutes));
   if(!old){spillCfg=b->spill;spillSavePending=true;}else{spillCfg={SPILL_MAGIC,{0,0},0,{0,0,0},0};spillSavePending=true;}if(!old&&!previous){evening.earliest=b->eveningSettings.earliest;evening.latest=b->eveningSettings.latest;evening.threshold=b->eveningSettings.threshold;evening.confirmMinutes=b->eveningSettings.confirmMinutes;eveningSavePending=true;duskTiming=false;}if(!old&&!previous&&!beforeProject)applyProject(b->profile);windowLightValid=false;delete b;luxValid=false;ahtDataValid=false;bmpDataValid=false;configureTime();clockModePending=true;oledReinitPending=true;oledSettingsDirty=true;oledAdvancedDirty=true;
-  configSavePending=smartSavePending=weeklySavePending=clockSavePending=lightEstimateSavePending=true;automationPending=true;statusCacheDirty=true;luxDemand[0]=luxDemand[1]=false;
+  configSavePending=smartSavePending=weeklySavePending=clockSavePending=lightEstimateSavePending=true;automationPending=true;luxDemand[0]=luxDemand[1]=false;
   server.send(200,"text/plain; charset=utf-8","Настройки приняты. Световая доза растений сброшена.");
 }
