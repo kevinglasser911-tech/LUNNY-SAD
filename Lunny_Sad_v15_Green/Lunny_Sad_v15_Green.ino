@@ -960,19 +960,14 @@ void finishJsonResponse(){
 }
 void writeStatusFields(){
   jsonWriter.format(PSTR("{"));
-  char ip[20]="0.0.0.0";
-  if(stationReady()){
-    IPAddress a=WiFi.localIP();
-    snprintf(ip,sizeof(ip),"%u.%u.%u.%u",(unsigned)a[0],(unsigned)a[1],(unsigned)a[2],(unsigned)a[3]);
-  }
   char clockBuf[12]="SET TIME";
   if(clockValid){
-    snprintf(clockBuf,sizeof(clockBuf),"%02u:%02u:%02u",(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second());
+    snprintf_P(clockBuf,sizeof(clockBuf),PSTR("%02u:%02u:%02u"),(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second());
   }
   char start[2][6],finish[2][6];
   for(uint8_t ch=0;ch<2;ch++){
-    snprintf(start[ch],sizeof(start[ch]),"%02u:%02u",(unsigned)cfg.channels[ch].startHour,(unsigned)cfg.channels[ch].startMinute);
-    snprintf(finish[ch],sizeof(finish[ch]),"%02u:%02u",(unsigned)cfg.channels[ch].endHour,(unsigned)cfg.channels[ch].endMinute);
+    snprintf_P(start[ch],sizeof(start[ch]),PSTR("%02u:%02u"),(unsigned)cfg.channels[ch].startHour,(unsigned)cfg.channels[ch].startMinute);
+    snprintf_P(finish[ch],sizeof(finish[ch]),PSTR("%02u:%02u"),(unsigned)cfg.channels[ch].endHour,(unsigned)cfg.channels[ch].endMinute);
   }
   jsonWriter.format(PSTR("\"ip\":"));jsonWriter.jsonString(currentIp().c_str());
   jsonWriter.format(PSTR(",\"wifi\":"));jsonWriter.jsonString(wifiStatus().c_str());
@@ -1014,12 +1009,12 @@ void writeStatusFields(){
 size_t formatPlantJson(uint8_t i,char* out,size_t cap){
   Plant &p=cfg.plants[i];
   uint32_t rawPct=p.goalLuxHours?(uint32_t)((uint64_t)p.doseLuxHours*100/p.goalLuxHours):0;
-  int n=snprintf(out,cap,"%s{\"id\":%u,\"active\":%s,\"channel\":%u,\"goal\":%lu,\"dose\":%lu,\"factor\":%.2f,\"percent\":%u,\"name\":\"",i?",":"",(unsigned)p.id,p.active?"true":"false",(unsigned)p.channel,(unsigned long)p.goalLuxHours,(unsigned long)p.doseLuxHours,(double)p.factor,(unsigned)(rawPct>100?100:rawPct));
+  int n=snprintf_P(out,cap,PSTR("%s{\"id\":%u,\"active\":%s,\"channel\":%u,\"goal\":%lu,\"dose\":%lu,\"factor\":%.2f,\"percent\":%u,\"name\":\""),i?",":"",(unsigned)p.id,p.active?"true":"false",(unsigned)p.channel,(unsigned long)p.goalLuxHours,(unsigned long)p.doseLuxHours,(double)p.factor,(unsigned)(rawPct>100?100:rawPct));
   if(n<0||(size_t)n>=cap-4)return 0;size_t pos=n;
   for(size_t j=0;j<sizeof(p.name)&&p.name[j];j++){
     uint8_t c=p.name[j];if(pos+8>=cap)return 0;
     if(c=='"'||c=='\\'){out[pos++]='\\';out[pos++]=c;}
-    else if(c<32){snprintf(out+pos,cap-pos,"\\u%04x",(unsigned)c);pos+=6;}
+    else if(c<32){snprintf_P(out+pos,cap-pos,PSTR("\\u%04x"),(unsigned)c);pos+=6;}
     else out[pos++]=c;
   }
   out[pos++]='"';out[pos++]='}';out[pos]=0;return pos;
@@ -1326,7 +1321,7 @@ void haConfig(){
     haSettings.enabled=enabled=="1";haSeen=false;haSavePending=true;
   }
   char out[180];
-  snprintf(out,sizeof(out),"{\"enabled\":%s,\"key\":\"%s\",\"ready\":%s,\"seen\":%s,\"age\":%lu}",haSettings.enabled?"true":"false",validHaKey(haSettings.key)?haSettings.key:"",stationReady()?"true":"false",haSeen?"true":"false",(unsigned long)(haSeen?(millis()-haLastSeen)/1000UL:0));
+  snprintf_P(out,sizeof(out),PSTR("{\"enabled\":%s,\"key\":\"%s\",\"ready\":%s,\"seen\":%s,\"age\":%lu}"),haSettings.enabled?"true":"false",validHaKey(haSettings.key)?haSettings.key:"",stationReady()?"true":"false",haSeen?"true":"false",(unsigned long)(haSeen?(millis()-haLastSeen)/1000UL:0));
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
 }
 void haStatus(){
@@ -1334,7 +1329,7 @@ void haStatus(){
   if(otaBusy||pendingReboot||factoryResetPending){errorApi(503,"Controller busy");return;}
   if(server.arg("test")!="1"){haSeen=true;haLastSeen=millis();}
   char out[640];
-  int n=snprintf(out,sizeof(out),"{\"id\":\"%06lx\",\"api\":1,\"lux\":%.1f,\"luxValid\":%s,\"windowLux\":%.1f,\"windowValid\":%s,\"temperature\":%.1f,\"humidity\":%.1f,\"ahtValid\":%s,\"pressure\":%.1f,\"bmpValid\":%s,\"r1\":%s,\"r2\":%s,\"enabled1\":%s,\"enabled2\":%s,\"manual1\":%s,\"manual2\":%s,\"paused\":%s,\"used1\":%lu,\"used2\":%lu,\"rssi\":%d,\"heap\":%u,\"uptime\":%lu}",
+  int n=snprintf_P(out,sizeof(out),PSTR("{\"id\":\"%06lx\",\"api\":1,\"lux\":%.1f,\"luxValid\":%s,\"windowLux\":%.1f,\"windowValid\":%s,\"temperature\":%.1f,\"humidity\":%.1f,\"ahtValid\":%s,\"pressure\":%.1f,\"bmpValid\":%s,\"r1\":%s,\"r2\":%s,\"enabled1\":%s,\"enabled2\":%s,\"manual1\":%s,\"manual2\":%s,\"paused\":%s,\"used1\":%lu,\"used2\":%lu,\"rssi\":%d,\"heap\":%u,\"uptime\":%lu}"),
     (unsigned long)ESP.getChipId(),luxValid?luxNow:0.0f,sensorOK&&luxValid?"true":"false",windowLightValid&&luxValid?windowLight:0.0f,windowLightValid&&luxValid?"true":"false",ahtDataValid?airTempC:0.0f,ahtDataValid?airHumidity:0.0f,ahtOK&&ahtDataValid?"true":"false",bmpDataValid?pressureHpa:0.0f,bmpOK&&bmpDataValid?"true":"false",relayState[0]?"true":"false",relayState[1]?"true":"false",channelEnabled(0)?"true":"false",channelEnabled(1)?"true":"false",relayManual[0]?"true":"false",relayManual[1]?"true":"false",allLightsPaused?"true":"false",(unsigned long)(smartCfg.dailySeconds[0]/60UL),(unsigned long)(smartCfg.dailySeconds[1]/60UL),WiFi.RSSI(),(unsigned)ESP.getFreeHeap(),(unsigned long)uptimeSeconds);
   if(n<0||n>=(int)sizeof(out)){errorApi(503,"Status overflow");return;}
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);

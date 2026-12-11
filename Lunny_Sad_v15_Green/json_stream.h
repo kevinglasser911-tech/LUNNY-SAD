@@ -32,6 +32,7 @@ class LunnyJsonWriter {
     if(!good)return false;
     // Format directly into unused space. On overflow, send the already
     // completed prefix and retry with a fresh va_list in the empty batch.
+    if(used==Capacity&&!flush())return false;
     va_list args;
     va_start(args,fmt);
     int n=formatV(buffer+used,Capacity-used,fmt,args);
