@@ -22,6 +22,7 @@ check(root/"web-installer/index.html", f'id="version">v{v}</strong>')
 check(root/"README.md", f'alt="v{v}"')
 check(root/"docs/SETUP_RU.md", f"Версия исходников: **v{v}**")
 check(root/"web-installer/demo/build_demo.py", f"актуальная версия · {v}")
+check(root/"docs/images/update.svg", f">{v}</text>")
 if "beta" not in v:
     for path in (firmware/"Lunny_Sad_v15_Green.ino",firmware/"web_page.h",firmware/"setup_page.h",firmware/"setup_routes.h",root/"web-installer/index.html",root/"web-installer/demo/build_demo.py"):
         assert not re.search(re.escape(v)+r"[-_ ]beta",path.read_text(encoding="utf-8")), path
