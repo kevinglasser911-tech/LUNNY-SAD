@@ -2,6 +2,13 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(process.argv[2]||'site');
+const setupSource=fs.readFileSync(process.argv[3]||'Lunny_Sad_v15_Green/setup_page.h','utf8');
+const embedded={};
+for(const name of ['UPDATE_WEB','SETUP_WEB']){
+ const start=setupSource.indexOf('const char '+name+'[] PROGMEM = R"LUNNY('),end=setupSource.indexOf(')LUNNY";',start);
+ assert.ok(start>=0&&end>start,'missing '+name);
+ embedded[name]=setupSource.slice(setupSource.indexOf('<!doctype html>',start),end);
+}
 const server=http.createServer((req,res)=>{
  let f=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);
  if(!f.startsWith(root+path.sep)&&f!==root){res.writeHead(403);return res.end()}
@@ -15,7 +22,7 @@ async function main(){
  const url='http://127.0.0.1:'+server.address().port;
  const browser=await chromium.launch({headless:true});
  try{
- for(const width of [320,390,768,1280]){
+ for(const width of [320,390,430,768,1024,1280]){
   const context=await browser.newContext({viewport:{width,height:width>=1000?900:844},hasTouch:width<850});
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -28,6 +35,17 @@ async function main(){
   }
   await page.goto(url+'/demo/');
   await page.waitForFunction(()=>typeof controllerConnected!=='undefined'&&controllerConnected);
+  await page.evaluate(()=>{document.getElementById('otaDoneText').textContent='Обновление успешно установлено · 19.0.12';document.getElementById('otaDoneBanner').hidden=false;document.getElementById('linkBanner').classList.add('show')});
+  const banner=await page.locator('.banner-stack').boundingBox(),home=await page.locator('#home').boundingBox();
+  assert.ok(banner.y+banner.height<=home.y+2,'banner overlaps home '+width);
+  await page.locator('#otaDoneBanner button').click();
+  await page.evaluate(()=>document.getElementById('linkBanner').classList.remove('show'));
+  await layout('OTA and connection banners');
+  if(width<=850){
+   const nav=await page.locator('.tabs').boundingBox();assert.ok(nav.height>=60,'mobile nav touch area');
+   await page.locator('.tab[data-page="settings"]').click();await page.locator('#settings.active').waitFor();
+   await page.locator('.tab[data-page="home"]').click();await page.locator('#home.active').waitFor();
+  }
   assert.equal(await page.locator('#pressureNote').textContent(),'Давление воздуха');
   assert.equal(await page.locator('#tempNote').textContent(),'Температура воздуха');
   await page.evaluate(async()=>{demo.setEnvironment('bmp',false);await refreshNow()});
@@ -188,6 +206,24 @@ async function main(){
   assert.equal(await page.locator('#flashAddress').textContent(),'0x0000');
   await layout('installer');
   assert.deepEqual(errors,[],'installer browser errors '+width);
+  // Test actual embedded setup and OTA HTML, not a second hand-made demo.
+  await page.route(url+'/local-update',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:embedded.UPDATE_WEB}));
+  await page.route(url+'/local-setup',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:embedded.SETUP_WEB}));
+  await page.route(url+'/api/setup/status',r=>r.fulfill({json:{version:manifest.version,free:1335296,boot:42,bench:true,finished:true,station:true,rtc:true,theme:1,result:'connected',ip:'192.168.1.164'}}));
+  await page.route(url+'/api/setup/scan',r=>r.fulfill({json:{ok:true}}));
+  await page.route(url+'/api/setup/networks',r=>r.fulfill({json:{busy:false,failed:false,networks:[{ssid:'Домашняя сеть с длинным названием',rssi:-52,open:false,ch:6}],next:-1}}));
+  await page.goto(url+'/local-update');
+  await page.waitForFunction(()=>document.getElementById('free').textContent.includes('КБ'));
+  assert.equal(await page.locator('#version').textContent(),manifest.version);
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'forest');
+  await layout('embedded OTA');
+  await page.evaluate(()=>{document.getElementById('progressBox').hidden=false;document.getElementById('otaStatus').textContent='Обновление успешно установлено · '+document.getElementById('version').textContent;document.getElementById('otaHome').hidden=false});
+  await layout('embedded OTA completion');
+  await page.goto(url+'/local-setup');
+  await page.locator('.network').first().waitFor({state:'visible'});
+  await page.locator('.network').first().click();
+  await layout('embedded Wi-Fi setup');
+  assert.deepEqual(errors,[],'embedded web pages browser errors '+width);
   await context.close();
   console.log('Browser layout/navigation/schedule/download OK:',width+'px');
  }
