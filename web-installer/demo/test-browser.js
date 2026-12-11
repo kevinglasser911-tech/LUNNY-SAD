@@ -140,6 +140,15 @@ async function main(){
   assert.equal(await page.locator('#lux').isVisible(),false);
   for(const id of ['temp','humidity','pressure'])assert.equal(await page.locator('#'+id).isVisible(),true);
   assert.equal(await page.locator('.settings-menu .setting-row').last().getAttribute('data-setting'),'update');
+  await page.evaluate(()=>location.hash='#settings/theme');await page.locator('#setting-theme').waitFor({state:'visible'});
+  // All locally permitted cards can be hidden and recovered even when storage writes fail.
+  await page.evaluate(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='demo-lunny-metrics-v1')throw Error('Storage disabled');return original.call(this,k,v)}});
+  for(const id of [1,2,3])await page.locator('[data-metric="'+id+'"]').uncheck();
+  assert.ok((await page.locator('#metricChoiceStatus').textContent()).includes('Показано 0 из 3'));
+  assert.equal(await page.locator('#homeMetrics').evaluate(e=>e.hidden),true);
+  await page.locator('button[onclick="resetMetricChoices()"]').click();
+  assert.equal(await page.locator('#homeMetrics').evaluate(e=>e.hidden),false);
+  assert.ok((await page.locator('#metricChoiceStatus').textContent()).includes('Показано 3 из 3'));
   await page.evaluate(()=>location.hash='#settings/admin');
   await page.locator('#setting-admin').waitFor({state:'visible'});
   await page.locator('button[onclick="projectPreset(\'weather\')"]').click();
