@@ -3,7 +3,7 @@ require('./simulator.js');
 const assert=require('node:assert/strict');
 let now=1000000;const demo=globalThis.LunnyDemo.create({now:()=>now,legacy:true});
 const status=()=>JSON.parse(demo.request('/api/status'));
-assert.equal(status().plants.length,3);assert.equal(status().r1,true);
+assert.equal(status().theme,0);assert.equal(JSON.parse(demo.request('/api/theme',{theme:'5'})).theme,5);assert.equal(status().theme,5);assert.throws(()=>demo.request('/api/theme',{theme:'6'}));assert.equal(status().theme,5);assert.equal(status().plants.length,3);assert.equal(status().r1,true);
 assert.equal(JSON.parse(demo.request('/api/status?summary=1')).plants,undefined);
 demo.request('/api/relay',{ch:1,state:'OFF',minutes:0});assert.equal(status().r1,false);
 demo.request('/api/relay',{ch:1,state:'ON',minutes:15});assert.equal(status().timer1,900);

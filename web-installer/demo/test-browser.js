@@ -38,9 +38,14 @@ async function main(){
   await page.evaluate(()=>location.hash='#settings/ha');await page.locator('#haEnabled').waitFor({state:'visible'});await page.waitForFunction(()=>!document.getElementById('haEnabled').disabled);assert.equal(await page.locator('#setting-ha a').filter({hasText:'Открыть в HACS / Marketplace'}).getAttribute('href'),'https://my.home-assistant.io/redirect/hacs_repository/?owner=kevinglasser911-tech&repository=LUNNY-SAD&category=integration');await page.locator('#setting-ha summary').filter({hasText:'Добавить вручную'}).click();assert.equal(await page.locator('#haRepo').inputValue(),'https://github.com/kevinglasser911-tech/LUNNY-SAD');await page.locator('#haEnabled').check();await page.waitForFunction(()=>!document.getElementById('haEnabled').disabled&&document.getElementById('haKey').value.length===32);await page.getByRole('button',{name:'Проверить API'}).click();await page.waitForFunction(()=>document.getElementById('haTest').textContent.includes('API отвечает'));await page.locator('#haEnabled').uncheck();await page.locator('#haRemoteUrl').fill('http://example.test');assert.equal(await page.locator('#haRemoteOpen').isDisabled(),true);await page.locator('#haRemoteUrl').fill('https://user:pass@example.test');assert.equal(await page.locator('#haRemoteOpen').isDisabled(),true);await page.locator('#haRemoteUrl').fill('https://homeassistant.example.ts.net');assert.equal(await page.locator('#haRemoteOpen').isDisabled(),false);await page.getByRole('button',{name:'Сохранить адрес',exact:true}).click();assert.equal(await page.evaluate(()=>localStorage.getItem('demo-lunny-ha-remote-v1')),'https://homeassistant.example.ts.net');await page.waitForFunction(()=>!document.getElementById('haEnabled').disabled&&!document.getElementById('haEnabled').checked);await page.evaluate(()=>location.hash='#settings/theme');await page.locator('#setting-theme').waitFor({state:'visible'});
   for(const theme of ['graphite','forest','ocean','violet','amber','orchid']){
    await page.locator('[data-theme-choice="'+theme+'"]').click();
+   await page.waitForFunction(()=>!themeSaving);
    assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
    await layout('theme '+theme);
   }
+  // Simulate another client writing the controller's authoritative theme.
+  await page.evaluate(async()=>{await req('/api/theme',{theme:'2'});await refreshNow()});
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'ocean');
+  assert.equal(await page.locator('[data-theme-choice="ocean"]').getAttribute('aria-pressed'),'true');
   await page.evaluate(()=>location.hash='#settings/display');
   await page.locator('#setting-display').waitFor({state:'visible'});
   await page.waitForFunction(()=>oledLive!==null);

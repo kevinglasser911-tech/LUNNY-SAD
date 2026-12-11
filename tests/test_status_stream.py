@@ -50,6 +50,7 @@ struct {uint8_t showCountdown=1,brightness=180,splash=1;} oledCfg;
 struct {uint8_t pageMode=0,rotateSeconds=7,sleepMinutes=0,nightEnabled=0,nightBrightness=24,nightStart=22,nightEnd=7;} oledAdv;
 struct {uint16_t earliest=900,latest=1080,threshold=300;uint8_t confirmMinutes=15;} evening;
 struct {uint32_t crc=123;} project;
+uint8_t webTheme=4;
 struct {uint32_t lux[2]={0,0};uint8_t calibrated=0;} spillCfg;
 struct {uint16_t ambientPercent=25,lampLux[2]={8000,8000};} lightEstimate;
 struct {char lampNames[2][48]={"Лампа \"1\"","Лампа 2"};uint16_t luxPercent=100;int16_t temp10=0,humidity10=0,pressure10=0;} userPrefs;
@@ -94,6 +95,7 @@ assert empty["plants"] == [] and empty["count"] == 0
 assert "plants" not in summary and summary["count"] == 30
 assert len(full["plants"]) == 30 and full["count"] == 30
 assert {k:v for k,v in full.items() if k != "plants"} == summary
+assert summary["theme"] == 4
 assert summary["reason1"] == 'Досвет "включён"'
 assert full["plants"][-1]["name"] == 'Растение "имя" \\ тест'
 assert full["plants"][-1]["id"] == 30
