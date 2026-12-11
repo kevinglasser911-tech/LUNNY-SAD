@@ -34,7 +34,7 @@ function initial(now,legacy=false){
      ambientPercent:100,spill1:1500,spill2:800,spillCalibrated:3,windowLux:3240,ambientLux:3240,windowValid:true,lightTest:0,lampLux1:8000,lampLux2:6000,plantLux1:11240,plantLux2:3240,
      lampName1:'',lampName2:'',calLux:100,calTemp:0,calHumidity:0,calPressure:0,resetReason:'Виртуальный запуск',
      loopMax:32,uptime:0,wifiReconnects:0,eepromCommits:0,heapBlock:21824,heapFrag:5,rssi:-54,seenSensors:31,
-     panelMask:0,freeHeap:26352,minFreeHeap:24768,sensorAge:0,sensorErrors:0,
+     panelMask:0,heapLevel:0,freeHeap:26352,minFreeHeap:24768,sensorAge:0,sensorErrors:0,
      plants:[
        {id:1,name:'Фикус Бенджамина',goal:84000,dose:43600,factor:1,channel:1,active:true,percent:52},
        {id:2,name:'Фиалка (сенполия)',goal:90000,dose:61200,factor:1,channel:2,active:true,percent:68},
