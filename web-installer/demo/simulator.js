@@ -19,7 +19,7 @@ function initial(now,legacy=false){
  const start=new Date(2026,5,15,12,40,0).getTime();
  return {v:1,boot:now,updated:now,virtual:start,rawLux:3240,roomLux:0,duskAt:null,physicalSpill1:1500,physicalSpill2:800,test:{stage:0,error:0,mask:0,sample:0,base:0,spill1:0,spill2:0,at:0,beat:0,background:0},rawTemp:23.5,rawHumidity:56,rawPressure:1012,
    connected:{sensor:true,aht:true,bmp:true,rtc:true,oled:true},nextId:4,
-   cfg:{project:defaultProject(),profileRev:1,ip:'192.0.2.18',wifi:'HOME+NET',ssid:'LUNNY-DEMO',tz:'MSK-3',rtc:true,clockMode:0,clockSource:1,
+   cfg:{project:defaultProject(),profileRev:1,theme:0,ip:'192.0.2.18',wifi:'HOME+NET',ssid:'LUNNY-DEMO',tz:'MSK-3',rtc:true,clockMode:0,clockSource:1,
      sensor:true,oled:true,rtcFound:true,rtcValid:true,weekday:1,lux:3240,ahtOK:true,bmpOK:true,
      climateValid:true,ahtDataValid:true,bmpDataValid:true,airTemp:23.5,airHumidity:56,pressure:1012,
      allLightsPaused:false,r1:true,r2:false,days1:127,days2:127,
@@ -170,6 +170,7 @@ function create(options={}){
    }
    case '/api/ha/status':{if(!c.haEnabled)throw Error('Интеграция выключена');return JSON.stringify({api:1,id:'abcdef',luxValid:!!c.sensor,ahtValid:!!c.ahtDataValid,bmpValid:!!c.bmpDataValid})}
    case '/api/ha/config':{if(data){c.haEnabled=String(data.enabled)==='1';c.haKey=data.key||c.haKey||'';}return JSON.stringify({enabled:!!c.haEnabled,key:c.haKey||'',ready:true,seen:false,age:0})}
+   case '/api/theme':{if(!data||!/^[0-5]$/.test(String(data.theme)))throw Error('Неизвестная тема');c.theme=Number(data.theme);return JSON.stringify({theme:c.theme})}
    case '/api/status':{const out=clone(c);if(new URLSearchParams(query).get('summary')==='1')delete out.plants;return JSON.stringify(out)}
    case '/api/events':return JSON.stringify(m.journal);
    case '/api/history':return JSON.stringify(m.history);

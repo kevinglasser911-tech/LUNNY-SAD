@@ -729,6 +729,19 @@ size_t haOffset(){return projectOffset()+sizeof(ProjectProfile);}
 bool validHaKey(const char* key){if(key[32]!=0)return false;for(uint8_t i=0;i<32;i++)if(!((key[i]>='0'&&key[i]<='9')||(key[i]>='a'&&key[i]<='f')))return false;return true;}
 void loadHa(){HaSettings x;EEPROM.get(haOffset(),x);if(!freshConfig&&x.magic==HA_MAGIC&&x.enabled<=1&&validHaKey(x.key)&&x.crc==crc32bytes((const uint8_t*)&x,offsetof(HaSettings,crc)))haSettings=x;}
 
+// Separate append-only record: old EEPROM and backup layouts are unchanged.
+struct ThemeSettings {uint32_t magic;uint8_t theme;uint8_t reserved[3];uint32_t crc;};
+const uint32_t THEME_MAGIC=0x54484D31UL;
+uint8_t webTheme=0;bool themeSavePending=false;uint32_t themeChangedAt=0;
+size_t themeOffset(){return haOffset()+sizeof(HaSettings);}
+void loadTheme(){
+  ThemeSettings t;EEPROM.get(themeOffset(),t);
+  if(!freshConfig&&t.magic==THEME_MAGIC&&t.theme<6&&t.crc==crc32bytes((const uint8_t*)&t,offsetof(ThemeSettings,crc)))webTheme=t.theme;
+}
+void saveThemeRecord(){
+  ThemeSettings t={THEME_MAGIC,webTheme,{0,0,0},0};
+  t.crc=crc32bytes((const uint8_t*)&t,offsetof(ThemeSettings,crc));EEPROM.put(themeOffset(),t);
+}
 bool projectTextValid(const char* v,size_t n){const char* end=(const char*)memchr(v,0,n);if(!end)return false;for(const char* p=v;p<end;p++)if((uint8_t)*p<32)return false;return true;}
 bool validProject(const ProjectProfile& p){
   if(p.magic!=PROJECT_MAGIC||p.hidden>255||p.channels>3||p.plants>1||p.icon>11||p.channelIcons[0]>11||p.channelIcons[1]>11||p.wide>15||p.crc!=crc32bytes((const uint8_t*)&p,offsetof(ProjectProfile,crc)))return false;
@@ -740,7 +753,7 @@ bool validUserPrefs(const UserPrefs& p){return p.magic==USER_PREFS_MAGIC&&p.crc=
 void loadUserPrefs(){UserPrefs p;EEPROM.get(userPrefsOffset(),p);if(validUserPrefs(p))userPrefs=p;else{userPrefs.crc=crc32bytes((const uint8_t*)&userPrefs,offsetof(UserPrefs,crc));prefsSavePending=true;}}
 
 
-static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)+sizeof(SpillSettings)+sizeof(EveningSettings)+sizeof(ProjectProfile)+sizeof(HaSettings)<=EEPROM_BYTES,"EEPROM settings overflow");
+static_assert(sizeof(Config)+sizeof(OledSettings)+sizeof(PanelSettings)+sizeof(WeeklySettings)+sizeof(SmartSettings)+sizeof(LightPauseSettings)+sizeof(ClockSettings)+sizeof(LightEstimateSettings)+sizeof(OledAdvancedSettings)+sizeof(SetupRecord)+sizeof(UserPrefs)+sizeof(SpillSettings)+sizeof(EveningSettings)+sizeof(ProjectProfile)+sizeof(HaSettings)+sizeof(ThemeSettings)<=EEPROM_BYTES,"EEPROM settings overflow");
 void loadOledAdvancedSettings(){
   EEPROM.get(oledAdvancedOffset(),oledAdv);
   if(oledAdv.magic!=OLED_ADV_MAGIC||oledAdv.pageMode>3||oledAdv.rotateSeconds<4||oledAdv.rotateSeconds>30||oledAdv.sleepMinutes>120||oledAdv.nightEnabled>1||oledAdv.nightBrightness<1||oledAdv.nightStart>23||oledAdv.nightEnd>23){
@@ -997,7 +1010,7 @@ void writeStatusFields(){
   jsonWriter.format(PSTR(",\"oledSize\":%u,\"oledAddress\":%u,\"oledShowIP\":%u,\"oledFlip\":%u,\"oledSkipMissing\":%u"),(unsigned)oledSizeChoice(),(unsigned)oledAddressChoice(),(unsigned)oledShowIP(),(unsigned)oledFlipped(),(unsigned)oledSkipMissing());
   jsonWriter.format(PSTR(",\"oledI2cErrors\":%lu,\"oledNightActive\":%s"),(unsigned long)oledTransferErrors,oledNightActive()?"true":"false");
   jsonWriter.format(PSTR(",\"eveningEarliest\":%u,\"eveningLatest\":%u,\"eveningThreshold\":%u,\"eveningConfirm\":%u,\"eveningLatched\":%s"),(unsigned)evening.earliest,(unsigned)evening.latest,(unsigned)evening.threshold,(unsigned)evening.confirmMinutes,eveningLatched()?"true":"false");
-  jsonWriter.format(PSTR(",\"profileRev\":%lu"),(unsigned long)project.crc);
+  jsonWriter.format(PSTR(",\"profileRev\":%lu,\"theme\":%u"),(unsigned long)project.crc,(unsigned)webTheme);
   jsonWriter.format(PSTR(",\"windowLux\":%.1f,\"ambientLux\":%.1f,\"spill1\":%lu,\"spill2\":%lu,\"spillCalibrated\":%u,\"lightTest\":%u,\"windowValid\":%s"),windowLight,estimatedAmbientLux(),(unsigned long)spillCfg.lux[0],(unsigned long)spillCfg.lux[1],(unsigned)spillCfg.calibrated,(unsigned)lightTestStage,windowLightValid&&luxValid?"true":"false");
   jsonWriter.format(PSTR(",\"ambientPercent\":%u,\"lampLux1\":%u,\"lampLux2\":%u,\"plantLux1\":%.1f,\"plantLux2\":%.1f"),(unsigned)lightEstimate.ambientPercent,(unsigned)lightEstimate.lampLux[0],(unsigned)lightEstimate.lampLux[1],estimatedPlantLux(1),estimatedPlantLux(2));
   jsonWriter.format(PSTR(",\"lampName1\":"));jsonWriter.jsonString(userPrefs.lampNames[0]);jsonWriter.format(PSTR(",\"lampName2\":"));jsonWriter.jsonString(userPrefs.lampNames[1]);
@@ -1058,6 +1071,7 @@ void flushPendingWebSettings(){
   // Avoid EEPROM flash writes while the firmware updater owns flash.
   if(otaBusy)return;
   bool dirty=false;
+  if(themeSavePending&&(uint32_t)(millis()-themeChangedAt)>=1500UL){saveThemeRecord();themeSavePending=false;dirty=true;}
   if(configSavePending){cfg.magic=CFG_MAGIC;cfg.version=CFG_VERSION;cfg.crc=calcConfigCrc();EEPROM.put(0,cfg);configSavePending=false;dirty=true;}
   if(smartSavePending){smartCfg.magic=SMART_SETTINGS_MAGIC;EEPROM.put(smartSettingsOffset(),smartCfg);smartSavePending=false;dirty=true;}
   if(weeklySavePending){weekCfg.magic=WEEKLY_SETTINGS_MAGIC;EEPROM.put(weeklySettingsOffset(),weekCfg);weeklySavePending=false;dirty=true;}
@@ -1335,8 +1349,20 @@ void haStatus(){
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
 }
 void haRelay(){if(!haAccess())return;if(lightTestActive()){errorApi(409,"Light test active");return;}if(server.hasArg("id")){char id[9];snprintf(id,sizeof(id),"%06lx",(unsigned long)ESP.getChipId());if(server.arg("id")!=id){errorApi(409,"Controller identity mismatch");return;}}relayCommand();}
+void themeApi(){
+  if(!authorizeWeb())return;
+  if(server.header("X-Lunny-UI")!="1"){errorApi(403,"UI header required");return;}
+  if(otaBusy||pendingReboot||factoryResetPending||networkTesting||networkRequested){errorApi(409,"Контроллер занят");return;}
+  const String& value=server.arg("theme");
+  if(value.length()!=1||value[0]<'0'||value[0]>'5'){errorApi(400,"Неизвестная тема");return;}
+  const uint8_t next=value[0]-'0';
+  if(webTheme!=next){webTheme=next;themeChangedAt=millis();themeSavePending=true;}
+  char out[16];snprintf_P(out,sizeof(out),PSTR("{\"theme\":%u}"),(unsigned)webTheme);
+  server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",out);
+}
 void setupApi(){
  setupRoutes();
+ server.on("/api/theme",HTTP_POST,themeApi);
  server.on("/api/ha/config",HTTP_GET,haConfig);server.on("/api/ha/config",HTTP_POST,haConfig);
  server.on("/api/ha/status",HTTP_GET,haStatus);server.on("/api/ha/relay",HTTP_POST,haRelay);
  server.on("/api/project",HTTP_GET,projectApi);server.on("/api/project",HTTP_POST,projectApi);
@@ -1534,7 +1560,7 @@ void setup(){
   loadClockSettings();
   loadLightEstimateSettings();
   loadOledAdvancedSettings();oledPage=0;oledPageAt=millis();
-  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();loadHa();if(oledOK&&oledCfg.splash)drawOledSplash();configureTime();connectWiFi();
+  loadSetupRecord();loadUserPrefs();loadSpill();loadEvening();loadProject();loadHa();loadTheme();if(oledOK&&oledCfg.splash)drawOledSplash();configureTime();connectWiFi();
   setupApi();
   refreshRtcCache();
   sampleHeap(millis());
