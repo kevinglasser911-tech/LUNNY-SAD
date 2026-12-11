@@ -15,7 +15,7 @@ async function main(){
  const url='http://127.0.0.1:'+server.address().port;
  const browser=await chromium.launch({headless:true});
  try{
- for(const width of [320,390,768,1280]){
+ for(const width of [320,390,430,768,1024,1280]){
   const context=await browser.newContext({viewport:{width,height:width>=1000?900:844},hasTouch:width<850});
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -28,6 +28,17 @@ async function main(){
   }
   await page.goto(url+'/demo/');
   await page.waitForFunction(()=>typeof controllerConnected!=='undefined'&&controllerConnected);
+  await page.evaluate(()=>{document.getElementById('otaDoneText').textContent='Обновление успешно установлено · 19.0.12';document.getElementById('otaDoneBanner').hidden=false;document.getElementById('linkBanner').classList.add('show')});
+  const banner=await page.locator('.banner-stack').boundingBox(),home=await page.locator('#home').boundingBox();
+  assert.ok(banner.y+banner.height<=home.y+2,'banner overlaps home '+width);
+  await page.locator('#otaDoneBanner button').click();
+  await page.evaluate(()=>document.getElementById('linkBanner').classList.remove('show'));
+  await layout('OTA and connection banners');
+  if(width<=850){
+   const nav=await page.locator('.tabs').boundingBox();assert.ok(nav.height>=60,'mobile nav touch area');
+   await page.locator('.tab[data-page="settings"]').click();await page.locator('#settings.active').waitFor();
+   await page.locator('.tab[data-page="home"]').click();await page.locator('#home.active').waitFor();
+  }
   assert.equal(await page.locator('#pressureNote').textContent(),'Давление воздуха');
   assert.equal(await page.locator('#tempNote').textContent(),'Температура воздуха');
   await page.evaluate(async()=>{demo.setEnvironment('bmp',false);await refreshNow()});
