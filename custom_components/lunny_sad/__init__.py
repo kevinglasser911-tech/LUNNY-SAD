@@ -6,10 +6,13 @@ from pathlib import Path
 from homeassistant.components import persistent_notification
 from homeassistant.const import CONF_HOST
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .api import LunnyAPI
 from .const import DOMAIN, PLATFORMS
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SENSORS = {
     "luxValid": "Освещённость (BH1750)",
