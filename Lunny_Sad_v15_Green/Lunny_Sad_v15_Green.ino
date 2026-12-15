@@ -903,16 +903,18 @@ void updateOLED(){
       if(ahtDataValid)snprintf(b,sizeof(b),"%.0f%%",(double)airHumidity);else strcpy(b,"--");
       oledRu(78,big?23:9,2,b);
     }
+    // Convert at the same 0.1 hPa resolution sent to the web panel.
+    const int pressureMmHg=bmpDataValid ? lround(lroundf(pressureHpa*10.0f)*(10.0/133.322387415)) : 0;
     if(big){
       if(ahtDataValid||!oledSkipMissing())oled.drawFastHLine(0,39,128,SSD1306_WHITE);
       if(bmpDataValid||!oledSkipMissing()){
         oledRu(0,ahtDataValid||!oledSkipMissing()?42:17,1,"ДАВЛЕНИЕ");
-        if(bmpDataValid)snprintf(b,sizeof(b),"%.0f",(double)pressureHpa);else strcpy(b,"--");
-        uint8_t yy=ahtDataValid||!oledSkipMissing()?50:28;oledRu(0,yy,2,b,72);oledRu(77,yy+7,1,"ГПА");
+        if(bmpDataValid)snprintf(b,sizeof(b),"%d",pressureMmHg);else strcpy(b,"--");
+        uint8_t yy=ahtDataValid||!oledSkipMissing()?50:28;oledRu(0,yy,2,b,72);oledRu(44,yy+7,1,"ММ РТ. СТ.");
       }else if(!ahtDataValid)oledRu(0,23,1,"НЕТ ДАННЫХ");
     }else{
-      if(!ahtDataValid&&oledSkipMissing()&&bmpDataValid){oledRu(0,0,1,"ДАВЛЕНИЕ");snprintf(b,sizeof(b),"%.0f",(double)pressureHpa);oledRu(0,10,2,b,72);oledRu(77,17,1,"ГПА");}
-      else if(bmpDataValid||!oledSkipMissing()){if(bmpDataValid)snprintf(b,sizeof(b),"%.0f ГПА",(double)pressureHpa);else strcpy(b,"ДАВЛЕНИЕ --");oledRu(0,25,1,b);}
+      if(!ahtDataValid&&oledSkipMissing()&&bmpDataValid){oledRu(0,0,1,"ДАВЛЕНИЕ");snprintf(b,sizeof(b),"%d",pressureMmHg);oledRu(0,10,2,b,72);oledRu(44,17,1,"ММ РТ. СТ.");}
+      else if(bmpDataValid||!oledSkipMissing()){if(bmpDataValid)snprintf(b,sizeof(b),"%d ММ РТ. СТ.",pressureMmHg);else strcpy(b,"ДАВЛЕНИЕ --");oledRu(0,25,1,b);}
       else if(!ahtDataValid)oledRu(0,9,1,"НЕТ ДАННЫХ");
     }
   }
