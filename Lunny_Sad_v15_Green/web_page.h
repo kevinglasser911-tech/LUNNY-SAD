@@ -133,6 +133,27 @@ html{scroll-padding-bottom:92px}
 .light-calculation-values span,.light-calculation-values small{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .light-calculation-values strong{font-size:19px;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 @media(max-width:520px){.light-calculation-values{grid-template-columns:1fr}.light-calculation-values>div{grid-template-columns:minmax(0,1fr) auto;align-items:center}.light-calculation-values small{grid-column:1/-1}.light-calculation-values strong{font-size:17px}}
+/* A self-contained moonlit landscape for offline controllers. */
+html[data-theme="graphite"]{--bg:#0c1416;--surface:#141f22;--surface2:#1d2c30;--line:#293b3e;--green:#87e4c2;--green2:#1c4039;--muted:#a3b8b8}
+.overview-strip{gap:0;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--surface)}
+.overview-main{position:relative;isolation:isolate;display:flex;align-items:center;padding:24px;min-height:142px;background:linear-gradient(115deg,var(--green2),var(--surface) 70%)}
+.overview-main>div{max-width:60%;overflow-wrap:anywhere}
+.overview-main h2{font-size:clamp(24px,3vw,40px);line-height:1.15}
+.overview-overline{color:var(--green);letter-spacing:2px}
+.garden-art{position:absolute;z-index:-1;right:0;bottom:0;height:100%;width:100%;color:var(--green);mask-image:linear-gradient(90deg,transparent 42%,black 74%)}
+.overview-strip .overview-facts{border:0;border-radius:0}
+.card.metric{background:linear-gradient(135deg,color-mix(in srgb,var(--tone,var(--green)) 7%,var(--surface)),var(--surface) 76%)}
+.metric:nth-child(2){--tone:#e6b76d}
+.metric:nth-child(4){--tone:#b4a9e8}
+.metric:nth-child(3){--tone:#90c7e9}
+.metric .metric-icon{background:color-mix(in srgb,currentColor 11%,var(--surface));border-color:color-mix(in srgb,currentColor 20%,var(--surface))}
+.tab.active,.evening-home-progress span.active{background:var(--green2);color:var(--green)}
+@media(max-width:850px){
+ .overview-main{padding:16px;min-height:100px}
+ .garden-art{mask-image:linear-gradient(90deg,transparent 37%,black 72%)}
+ .overview-main>div{max-width:63%}
+}
+@media(max-width:520px){.garden-art{right:-9%;width:109%;height:100%}}
 </style>
 </head>
 <body><main class="app">
@@ -149,7 +170,26 @@ html{scroll-padding-bottom:92px}
 <button class="tab" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M10.3 2h3.4l.6 2.1 1.7.7 1.9-1.1 2.4 2.4-1.1 1.9.7 1.7L22 10.3v3.4l-2.1.6-.7 1.7 1.1 1.9-2.4 2.4-1.9-1.1-1.7.7-.6 2.1h-3.4l-.6-2.1-1.7-.7-1.9 1.1-2.4-2.4 1.1-1.9-.7-1.7L2 13.7v-3.4l2.1-.6.7-1.7-1.1-1.9 2.4-2.4 1.9 1.1 1.7-.7.6-2.1Z"/></svg>Настройки</button>
 </nav>
 <section id="home" class="page active"><section class="overview-strip" aria-label="Сводка состояния">
-  <div class="overview-main"><div><span class="overview-overline">СЕГОДНЯ</span><h2 id="projectOverviewTitle">Оранжерея</h2></div></div><div class="overview-facts">
+  <div class="overview-main"><svg class="garden-art" aria-hidden="true" viewBox="0 0 640 150" preserveAspectRatio="xMaxYMax meet" fill="currentColor">
+<defs>
+ <radialGradient id="halo"><stop stop-color="currentColor" stop-opacity=".85"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+ <path id="pine" d="M0 0l-6 17 3-1-7 12 5-2-9 14 7-2-10 14 15-3v9h4v-9l15 3L7 38l7 2-9-14 5 2-7-12 3 1Z"/>
+ <path id="spark" d="M0-6Q0 0 5 0Q0 0 0 6Q0 0-5 0Q0 0 0-6" fill="white"/>
+</defs>
+<circle cx="475" cy="68" r="205" fill="url(#halo)"/>
+<circle cx="475" cy="68" r="46" fill="none" stroke="currentColor" opacity=".35"/>
+<circle cx="475" cy="68" r="34" fill="#fff9dc"/>
+<use href="#spark" x="354" y="46"/><use href="#spark" x="538" y="28"/><use href="#spark" x="246" y="29"/>
+<path stroke="white" stroke-linecap="round" stroke-width="2" d="M188 55h0m109 16h0m24-49h0m79 18h0m27-23h0m126 45h0m34-37h0m-209 50h0"/>
+<path opacity=".36" d="M0 138L180 99 230 117 318 67 385 97 412 80 490 108 590 50 640 77V150H0"/>
+<path fill="var(--green2)" d="M0 146L213 88 374 122 432 99 493 114 560 78 640 104V150H0"/>
+<g fill="var(--bg)">
+ <path d="M0 150Q201 114 314 130T520 120L640 82V150Z"/>
+ <use href="#pine" x="534" y="82"/><use href="#pine" transform="translate(565 56) scale(1.35)"/><use href="#pine" transform="translate(605 12) scale(1.95)"/><use href="#pine" x="638" y="49"/>
+ <use href="#pine" x="280" y="84"/><use href="#pine" transform="translate(312 103) scale(.7)"/>
+</g>
+</svg>
+<div><span class="overview-overline">СЕГОДНЯ</span><h2 id="projectOverviewTitle">Оранжерея</h2></div></div><div class="overview-facts">
     <div class="overview-fact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><div><small>Время контроллера</small><strong id="clock">--:--:--</strong></div></div>
     <div class="overview-fact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18h6m-5 3h4m-6-7a7 7 0 1 1 8 0c-.8.6-1 1.2-1 2H9c0-.8-.2-1.4-1-2Z"/></svg><div><small id="projectRelayLabel">Фитолампы</small><strong id="activeLamps">— из 2</strong></div></div>
     <div class="overview-fact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v3m7.1-1.1a9 9 0 1 1-14.2 0"/></svg><div><small>Управление</small><strong id="modeShort">Ожидание…</strong></div></div>
