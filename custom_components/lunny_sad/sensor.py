@@ -25,12 +25,25 @@ class LunnySensor(LunnyEntity, SensorEntity):
         super().__init__(coordinator, key, name)
         self.key = key
         self.valid = valid
+        if key in ("used1", "used2"):
+            self._attr_icon = "mdi:timer-outline"
+        elif key == "windowLux":
+            self._attr_icon = "mdi:weather-sunny"
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class
         if key in ("lux", "windowLux", "temperature", "humidity", "pressure", "rssi"):
             self._attr_state_class = SensorStateClass.MEASUREMENT
         if diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def extra_state_attributes(self):
+        attrs = super().extra_state_attributes
+        if self.key in ("used1", "used2"):
+            progress = self.coordinator.data.get("progress" + self.key[-1])
+            if type(progress) is int and 0 <= progress <= 100:
+                return {**attrs, "light_goal_percent": progress}
+        return attrs
 
     @property
     def available(self):

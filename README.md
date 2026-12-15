@@ -20,6 +20,13 @@
 
 ## Подключить Home Assistant
 
+**Версия интеграции 0.2.0** · [Установка карточки](docs/HOME_ASSISTANT_RU.md#card)
+
+<p><img src="docs/images/lunny-card-020.png" width="366" alt="Пример карточки с тестовыми данными, климатом и управлением двух ламп"></p>
+
+Для обновления с 0.1.1 оставьте тот же репозиторий HACS. После обновления перезапустите Home Assistant, обновите страницу и добавьте карточку «Лунный сад» на панель. Версия 0.2.0 работает с прошивкой 19.0.13.
+
+
 <p><img src="https://raw.githubusercontent.com/kevinglasser911-tech/LUNNY-SAD/main/custom_components/lunny_sad/brand/icon.png" width="80" alt="Лунный сад"></p>
 
 **[Открыть в HACS / Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=kevinglasser911-tech&repository=LUNNY-SAD&category=integration)** · [Добавить интеграцию](https://my.home-assistant.io/redirect/config_flow_start/?domain=lunny_sad) · [Пошаговое руководство](docs/HOME_ASSISTANT_RU.md)
