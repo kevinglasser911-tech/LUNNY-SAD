@@ -24,20 +24,24 @@ const registryCache = new WeakMap();
 
 function gardens(hass) {
   const found = new Map();
-  if (!hass?.entities) return found;
+  if (!hass?.entities) return { found, multiple: false };
   if (!registryCache.has(hass.entities)) {
     registryCache.set(hass.entities, Object.keys(hass.entities).filter(
       id => hass.entities[id].platform === "lunny_sad"
     ));
   }
+  // Offline entities lose their state attributes, but retain their registry device.
+  const registered = new Set();
   for (const id of registryCache.get(hass.entities)) {
+    const registryId = hass.entities[id].device_id;
+    if (registryId) registered.add(registryId);
     const state = hass.states[id];
     const { lunny_device: device, lunny_key: key } = state?.attributes || {};
     if (!device || !key) continue;
     if (!found.has(device)) found.set(device, new Map());
     found.get(device).set(key, state);
   }
-  return found;
+  return { found, multiple: registered.size > 1 || found.size > 1 };
 }
 
 function duration(minutes) {
@@ -108,8 +112,8 @@ function lamp(n) {
 
 class LunnySadCard extends HTMLElement {
   static getStubConfig(hass) {
-    const ids = [...gardens(hass).keys()];
-    return ids.length === 1 ? { device: ids[0] } : {};
+    const { found, multiple } = gardens(hass);
+    return !multiple && found.size === 1 ? { device: found.keys().next().value } : {};
   }
 
   getCardSize() { return 10; }
@@ -168,9 +172,9 @@ class LunnySadCard extends HTMLElement {
 
   render() {
     if (!this.ha) return;
-    const all = gardens(this.ha);
-    if (!this.device && all.size === 1) this.device = all.keys().next().value;
-    this.items = all.get(this.device);
+    const { found, multiple } = gardens(this.ha);
+    const device = this.device || (!multiple && found.keys().next().value);
+    this.items = found.get(device);
     const choose = this.find("#choose");
     const status = this.find("#status");
     this.find("main").hidden = !this.items;
@@ -178,9 +182,9 @@ class LunnySadCard extends HTMLElement {
     if (!this.items) {
       this.updateGraph();
       status.className = "";
-      status.textContent = this.device ? "Нет связи" : "Выбор контроллера";
-      choose.textContent = !this.device && all.size > 1 ?
-        "Укажите в YAML поле device в кавычках. Доступны " + [...all.keys()].join(", ") :
+      status.textContent = !this.device && multiple ? "Выбор контроллера" : "Нет связи";
+      choose.textContent = !this.device && multiple ?
+        "Укажите ID в поле device в YAML. " + (found.size ? "В сети " + [...found.keys()].join(", ") : "Нет связи с контроллерами.") :
         "Проверьте подключение интеграции Lunny Sad.";
       return;
     }

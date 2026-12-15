@@ -25,7 +25,7 @@ with sync_playwright() as pw:
             const domain=key.startsWith("relay")?"switch":key.startsWith("auto")?"button":"sensor";
             const id=domain+'.renamed_'+device+'_'+key;
             states[id]={entity_id:id,state,attributes:{lunny_device:device,lunny_key:key,...extra}};
-            ha.entities[id]={platform:'lunny_sad'};
+            ha.entities[id]={platform:'lunny_sad',device_id:'registry_'+device};
         };
         for(const [key,value] of Object.entries({
             temperature:"24.5",humidity:"62",lux:"12450",used1:"265",used2:"130",
@@ -91,6 +91,17 @@ with sync_playwright() as pw:
     assert page.locator("#error").inner_text()=="Блокировка"
     page.evaluate("card.setConfig({}); card.hass=ha")
     assert page.locator("main").is_hidden()
+    # An offline garden loses its state attributes but remains in the HA registry.
+    page.evaluate("""() => {
+        ha.states['switch.renamed_ef0123_relay1']={state:'unavailable',attributes:{}};
+        card.hass=ha;
+    }""")
+    assert page.locator("main").is_hidden(), "Implicitly selected the remaining online garden"
+    assert page.evaluate("card.constructor.getStubConfig(ha)") == {}
+    page.evaluate("card.setConfig({device:'ef0123'})")
+    assert page.locator("main").is_hidden()
+    page.evaluate("card.setConfig({device:'ab12cd'})")
+    assert page.locator("main").is_visible()
     page.evaluate("card.setConfig({device:'ab12cd'}); ha.states={};card.hass=ha")
     assert page.locator("main").is_hidden() and page.locator("#status").inner_text()=="Нет связи"
     assert not errors, errors
