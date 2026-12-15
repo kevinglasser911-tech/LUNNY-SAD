@@ -35,7 +35,7 @@ replace('<div class="clock-reminder" id="clockReminder"', '''
  <div class="demo-range"><label for="demoLux">Дневной свет у окна (без ламп)</label><output id="demoLuxOut">3240 лк</output><input id="demoLux" type="range" min="0" max="20000" step="50" value="3240" data-env="rawLux" data-unit=" лк"></div>
  <div class="demo-range"><label for="demoTemp">Температура</label><output id="demoTempOut">23.5 °C</output><input id="demoTemp" type="range" min="0" max="40" step=".1" value="23.5" data-env="rawTemp" data-unit=" °C"></div>
  <div class="demo-range"><label for="demoHumidity">Влажность</label><output id="demoHumidityOut">56%</output><input id="demoHumidity" type="range" min="0" max="100" step="1" value="56" data-env="rawHumidity" data-unit="%"></div>
- <div class="demo-range"><label for="demoPressure">Давление</label><output id="demoPressureOut">1012 гПа</output><input id="demoPressure" type="range" min="950" max="1050" value="1012" data-env="rawPressure" data-unit=" гПа"></div>
+ <div class="demo-range"><label for="demoPressure">Давление</label><output id="demoPressureOut">759 мм рт. ст.</output><input id="demoPressure" type="range" min="950" max="1050" value="1012" data-env="rawPressure" data-unit=" мм рт. ст."></div>
  <div class="demo-range"><label for="demoSpill1">Засветка от лампы 1</label><output id="demoSpill1Out">1500 лк</output><input id="demoSpill1" type="range" min="0" max="30000" step="100" value="1500" data-env="physicalSpill1" data-unit=" лк"></div><div class="demo-range"><label for="demoSpill2">Засветка от лампы 2</label><output id="demoSpill2Out">800 лк</output><input id="demoSpill2" type="range" min="0" max="30000" step="100" value="800" data-env="physicalSpill2" data-unit=" лк"></div>
  <div class="demo-range"><label for="demoRoom">Обычный свет в комнате</label><output id="demoRoomOut">0 лк</output><input id="demoRoom" type="range" min="0" max="30000" step="100" value="0" data-env="roomLux" data-unit=" лк"></div>
  <div class="demo-checks">
@@ -61,12 +61,18 @@ a=html.index('const realReqRemoved=')
 b=html.index('\n',a)
 html=html[:a]+'''const demo=LunnyDemo.create();
 const req=(path,data)=>{const run=()=>Promise.resolve().then(()=>demo.request(path,data));const task=requestQueue.then(run,run);requestQueue=task.then(()=>undefined,()=>undefined);return task};
-function syncDemoControls(){const e=demo.environment();document.querySelectorAll('[data-env]').forEach(el=>{const v=e[el.dataset.env];if(el.type==='checkbox')el.checked=!!v;else{el.value=v;const out=$(el.id+'Out');if(out)out.value=String(v)+el.dataset.unit}});$('demoWifi').value=e.wifi}
+function demoRangeOutput(el){
+ const value=el.dataset.env==='rawPressure'?pressureMmHg(el.value):el.value;
+ const text=value+el.dataset.unit;
+ $(el.id+'Out').value=text;
+ el.setAttribute('aria-valuetext',text);
+}
+function syncDemoControls(){const e=demo.environment();document.querySelectorAll('[data-env]').forEach(el=>{const v=e[el.dataset.env];if(el.type==='checkbox')el.checked=!!v;else{el.value=v;demoRangeOutput(el)}});$('demoWifi').value=e.wifi}
 function demoRefresh(){return refreshNow().catch(e=>notify(e.message,true))}
 function demoScenario(kind){if(kind==='evening'){demo.setEnvironment('rawLux',100);demo.setEnvironment('timeMinute',1080)}else if(kind==='room'){demo.setEnvironment('roomLux',30000)}else{demo.setEnvironment('rawLux',kind==='sun'?12000:1200)}syncDemoControls();demoRefresh()}
 function demoNetwork(){demo.setEnvironment('wifi',$('demoWifi').value);demoRefresh();notify('Виртуальный режим сети изменён')}
 function resetDemo(){if(!confirm('Вернуть исходное состояние демоверсии?'))return;demo.reset();projectRev=null;projectDraft=null;dirtyControls.clear();dirtyPlants.clear();plantHomeKey=plantEditKey=historyKey=graphsKey='';syncDemoControls();demoRefresh();notify('Демо сброшено')}
-let envTimer=null;document.querySelectorAll('[data-env]').forEach(el=>el.addEventListener('input',()=>{if(el.type!=='checkbox'){const out=$(el.id+'Out');if(out)out.value=el.value+el.dataset.unit}demo.setEnvironment(el.dataset.env,el.type==='checkbox'?el.checked:Number(el.value));clearTimeout(envTimer);envTimer=setTimeout(demoRefresh,80)}));
+let envTimer=null;document.querySelectorAll('[data-env]').forEach(el=>el.addEventListener('input',()=>{if(el.type!=='checkbox')demoRangeOutput(el);demo.setEnvironment(el.dataset.env,el.type==='checkbox'?el.checked:Number(el.value));clearTimeout(envTimer);envTimer=setTimeout(demoRefresh,80)}));
 '''+html[b:]
 # Dedicated demo backup actions; never fetch or send controller data.
 a=html.index('async function downloadBackup(){')

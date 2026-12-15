@@ -58,6 +58,23 @@ async function main(){
    await page.locator('.tab[data-page="settings"]').click();await page.locator('#settings.active').waitFor();
    await page.locator('.tab[data-page="home"]').click();await page.locator('#home.active').waitFor();
   }
+  assert.equal(await page.locator('#pressure').textContent(),'759 мм рт. ст.');
+  assert.equal(await page.locator('#demoPressureOut').textContent(),'759 мм рт. ст.');
+  assert.equal(await page.evaluate(()=>pressureMmHg(1013.25)),760);
+  await page.evaluate(()=>{$('historyPanel').open=true});
+  await page.waitForSelector('#historyCharts .history-label');
+  assert.equal(await page.locator('#historyCharts .history-label small').last().textContent(),'758.3–759.1 мм рт. ст.');
+  await layout('pressure history');
+  await page.evaluate(()=>{$('historyPanel').open=false});
+  // Changing the offset in mmHg must preserve the controller's hPa API.
+  for(const [offset,hPa,value] of [['-1.5',-2,'758'],['0',0,'759']]){
+   const result=await page.evaluate(async offset=>{
+    $('calPressure').value=offset;
+    await savePreferences();
+    return [state.calPressure,$('calPressure').value,$('pressure').textContent];
+   },offset);
+   assert.deepEqual(result,[hPa,offset,value+' мм рт. ст.']);
+  }
   assert.equal(await page.locator('#pressureNote').textContent(),'Давление воздуха');
   assert.equal(await page.locator('#tempNote').textContent(),'Температура воздуха');
   await page.evaluate(async()=>{demo.setEnvironment('bmp',false);await refreshNow()});
