@@ -1,10 +1,24 @@
 // Bundled Lovelace card. All commands go through Home Assistant services.
 const channels = [1, 2];
-const metrics = [
+const graphMetrics = [
   ["temperature", "Температура", "thermometer", "°C"],
   ["humidity", "Влажность", "water-outline", "%"],
   ["lux", "Свет", "white-balance-sunny", "лк"],
 ];
+
+// Only the card uses mmHg. Keep HA's sensor unit and historical data intact.
+const pascals = new Map([
+  ["mPa", 0.001], ["Pa", 1], ["hPa", 100], ["kPa", 1000], ["bar", 100000],
+  ["cbar", 1000], ["mbar", 100], ["mmHg", 133.322387415], ["inHg", 3386.389],
+  ["inH₂O", 249.089], ["psi", 6894.757],
+]);
+
+function pressureText(entity) {
+  const value = Number(entity?.state);
+  const factor = pascals.get(entity?.attributes.unit_of_measurement || "hPa");
+  if (!factor || !Number.isFinite(value) || value <= 0) return "—";
+  return Math.round(value * factor / pascals.get("mmHg")) + " мм рт. ст.";
+}
 
 const registryCache = new WeakMap();
 
@@ -42,9 +56,9 @@ h2{font-size:23px;font-weight:600;letter-spacing:-.4px;margin:0 0 7px;line-heigh
 #status:before{content:"";width:8px;height:8px;border-radius:50%;background:#ffbf78}
 #status.live:before{background:#a2efb9}
 main{padding:0 16px 5px}
-.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:20px 0}
-.metrics button{display:grid;justify-items:center;gap:4px;padding:0;min-width:0;border-radius:0;color:var(--ink)}
-.metrics button+button{border-left:1px solid var(--divider-color,#dce5df)}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px;padding:18px 0}
+.metrics>*{display:grid;align-content:center;justify-items:center;gap:4px;padding:0;min-width:0;border-radius:0;color:var(--ink)}
+.metrics>:nth-child(even){border-left:1px solid var(--divider-color,#dce5df)}
 ha-icon{display:inline-flex;vertical-align:middle;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px)}
 .metrics ha-icon{color:#519177;--mdc-icon-size:21px}
 .metrics strong{font-size:clamp(16px,5.3cqw,22px);font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums}
@@ -115,8 +129,10 @@ class LunnySadCard extends HTMLElement {
         <path fill="#bad59a" d="M65 110Q61 91 44 87Q46 105 65 110M65 110Q66 86 83 85Q80 102 65 110"/></g>
       </svg><h2>Лунный сад</h2><div id="status">Подключение…</div></header>
       <div id="choose" hidden></div>
-      <main hidden><div class="metrics">${metrics.map(([key,label,icon]) =>
-        `<button id="${key}" type="button"><ha-icon icon="mdi:${icon}"></ha-icon><strong></strong><small>${label}</small></button>`).join("")}</div>
+      <main hidden><div class="metrics">${graphMetrics.map(([key,label,icon]) =>
+        `<button id="${key}" type="button"><ha-icon icon="mdi:${icon}"></ha-icon><strong></strong><small>${label}</small></button>`).join("")}
+          <div id="pressure"><ha-icon icon="mdi:gauge"></ha-icon><strong></strong><small>Давление</small></div>
+        </div>
         <div id="lock" class="notice" hidden>Освещение заблокировано на контроллере</div>
         <div id="error" class="notice" role="alert" hidden></div>
         ${channels.map(lamp).join("")}
@@ -124,7 +140,7 @@ class LunnySadCard extends HTMLElement {
         <ha-icon class="arrow" icon="mdi:chevron-down"></ha-icon></summary><div id="plot"></div></details>
       </main></ha-card>`;
     this.find("details").ontoggle = () => this.updateGraph();
-    for (const [key] of metrics) {
+    for (const [key] of graphMetrics) {
       this.find("#" + key).onclick = () => {
         const entityId = this.items.get(key)?.entity_id;
         if (entityId) this.dispatchEvent(new CustomEvent("hass-more-info", {
@@ -175,7 +191,8 @@ class LunnySadCard extends HTMLElement {
     status.className = online ? "live" : "";
     status.textContent = online ? "В сети" : "Нет связи";
     this.find("#lock").hidden = !locked;
-    for (const [key,,,unit] of metrics) {
+    this.find("#pressure strong").textContent = pressureText(this.items.get("pressure"));
+    for (const [key,,,unit] of graphMetrics) {
       const button = this.find("#" + key);
       const value = Number(get(key));
       button.disabled = !this.items.has(key);
@@ -238,7 +255,7 @@ class LunnySadCard extends HTMLElement {
       this.graphKey = undefined;
       return;
     }
-    const entities = metrics.map(([key]) => this.items.get(key)?.entity_id).filter(Boolean);
+    const entities = graphMetrics.map(([key]) => this.items.get(key)?.entity_id).filter(Boolean);
     if (!entities.length) {
       this.graphKey = undefined;
       plot.textContent = "Нет доступных показаний";

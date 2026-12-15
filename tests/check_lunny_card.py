@@ -25,7 +25,7 @@ with sync_playwright() as pw:
             const domain=key.startsWith("relay")?"switch":key.startsWith("auto")?"button":"sensor";
             const id=domain+'.renamed_'+device+'_'+key;
             states[id]={entity_id:id,state,attributes:{lunny_device:device,lunny_key:key,...extra}};
-            entities[id]={platform:'lunny_sad'};
+            ha.entities[id]={platform:'lunny_sad'};
         };
         for(const [key,value] of Object.entries({
             temperature:"24.5",humidity:"62",lux:"12450",used1:"265",used2:"130",
@@ -39,10 +39,28 @@ with sync_playwright() as pw:
     assert page.locator(".goal:visible").count() == 0
     assert "4 ч 25 мин" in page.locator("#lamp1 .detail").inner_text()
     assert page.locator("#lamp1 .auto").is_disabled()
+    pressure = page.locator("#pressure strong")
+    assert pressure.inner_text() == "—"
+    for reading, unit, expected in (
+        ("760", "mmHg", "760"), ("29.92", "inHg", "760"), ("100", "kPa", "750"),
+        ("unavailable", "hPa", None), ("unknown", "hPa", None), ("0", "hPa", None),
+        ("1000", "unexpected", None), ("1013.25", "hPa", "760"),
+    ):
+        page.evaluate("""([value, unit]) => {
+            setState("pressure",value,"ab12cd",{unit_of_measurement:unit});
+            ha.entities={...ha.entities}; card.hass=ha;
+        }""", [reading, unit])
+        assert pressure.inner_text() == (expected + " мм рт. ст." if expected else "—")
     for width in (320,390,768):
         page.set_viewport_size({"width":width,"height":800})
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
         assert page.locator("ha-card").evaluate("el=>el.scrollWidth<=el.clientWidth")
+        assert page.locator(".metrics").evaluate("""el => {
+            const boxes = [...el.children].map(c=>c.getBoundingClientRect());
+            return boxes.length===4 && boxes[0].top===boxes[1].top &&
+                boxes[2].top===boxes[3].top && boxes[2].top>boxes[0].top &&
+                boxes[3].left===boxes[1].left && [...el.children].every(c=>c.scrollWidth<=c.clientWidth);
+        }""")
         if width==390 and os.getenv("CARD_SHOT"):
             page.locator("ha-card").screenshot(path=os.environ["CARD_SHOT"])
     page.evaluate("""() => {
@@ -65,7 +83,9 @@ with sync_playwright() as pw:
     assert page.locator("#lux strong").inner_text()=="—"
     page.locator("summary").click()
     page.wait_for_function("window.graph?.hours_to_show===24")
-    assert len(page.evaluate("graph.entities"))==3
+    assert page.evaluate("graph.entities") == [
+        "sensor.renamed_ab12cd_" + key for key in ("temperature", "humidity", "lux")
+    ]
     page.evaluate("() => { ha.callService=async()=>{throw Error('Блокировка')} }")
     page.locator("#lamp1 .toggle").click()
     assert page.locator("#error").inner_text()=="Блокировка"
