@@ -17,11 +17,50 @@ const server=http.createServer((req,res)=>{
  const type={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.bin':'application/octet-stream'}[path.extname(f)]||'application/octet-stream';
  res.writeHead(200,{'Content-Type':type,'Content-Length':fs.statSync(f).size});if(req.method==='HEAD')return res.end();fs.createReadStream(f).pipe(res);
 });
+// Compare the actual C++ glyph renderer with the web preview at both resolutions.
+// Use a separate page so the simulated sensor states cannot affect navigation tests.
+async function checkOledFrames(browser,url){
+ const firmware=path.dirname(process.argv[3]||'Lunny_Sad_v15_Green/setup_page.h');
+ const {execFileSync}=require('node:child_process');
+ const reference=execFileSync('python3',['tests/oled_frames.py',firmware],{encoding:'utf8'}).trim().split('\n');
+ const page=await browser.newPage();
+ try{
+  await page.goto(url+'/demo/');
+  await page.waitForFunction(()=>controllerConnected);
+  const frames=await page.evaluate(()=>{
+   dirtyControls.add('oledSize');
+   Object.assign(state,{r1:true,r2:false,oledTimerSec:59,time:'12:40:00',usedMin1:205,usedMin2:125,
+    maxMin1:480,maxMin2:420,lux:3240,pressure:1012,airTemp:23.5,airHumidity:56});
+   const frames=[];
+   for(const height of [32,64])for(const page of [0,1,2])for(let mask=0;mask<16;mask++){
+    $('oledSize').value=height===64?1:0;
+    previewOverride=page;
+    state.ahtDataValid=!!(mask&1);
+    state.bmpDataValid=!!(mask&2);
+    state.sensor=!!(mask&4);
+    $('oledSkipMissing').checked=!!(mask&8);
+    updateOledPreview();
+    const pixels=$('oledPreview').getContext('2d').getImageData(0,0,128,height).data;
+    let bits='';
+    for(let i=0;i<pixels.length;i+=4)bits+=pixels[i]>30?'1':'0';
+    frames.push({height,page,mask,bits});
+   }
+   return frames;
+  });
+  assert.equal(reference.length,96);
+  assert.equal(frames.length,reference.length);
+  frames.forEach(({height,page,mask,bits},i)=>{
+   assert.ok(bits===reference[i],'OLED mismatch at 128x'+height+' page '+page+' mask '+mask);
+  });
+  console.log('OLED firmware and browser preview match for all 96 frames');
+ }finally{await page.close()}
+}
 async function main(){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const url='http://127.0.0.1:'+server.address().port;
  const browser=await chromium.launch({headless:true});
  try{
+ await checkOledFrames(browser,url);
  for(const width of [320,390,430,768,1024,1280]){
   const context=await browser.newContext({viewport:{width,height:width>=1000?900:844},hasTouch:width<850});
   const page=await context.newPage(),errors=[];
@@ -47,7 +86,7 @@ async function main(){
   await layout('light calculation details');
   await page.locator('#lightExplain summary').click();
   await page.evaluate(()=>location.hash='#home');await page.locator('#home.active').waitFor();
-  await page.evaluate(()=>{document.getElementById('otaDoneText').textContent='Обновление успешно установлено · 19.0.13';document.getElementById('otaDoneBanner').hidden=false;document.getElementById('linkBanner').classList.add('show')});
+  await page.evaluate(()=>{document.getElementById('otaDoneText').textContent='Обновление успешно установлено · 19.0.14';document.getElementById('otaDoneBanner').hidden=false;document.getElementById('linkBanner').classList.add('show')});
   const banner=await page.locator('.banner-stack').boundingBox(),home=await page.locator('#home').boundingBox();
   assert.ok(banner.y+banner.height<=home.y+2,'banner overlaps home '+width);
   await page.locator('#otaDoneBanner button').click();
@@ -58,6 +97,25 @@ async function main(){
    await page.locator('.tab[data-page="settings"]').click();await page.locator('#settings.active').waitFor();
    await page.locator('.tab[data-page="home"]').click();await page.locator('#home.active').waitFor();
   }
+  // Use actual menu buttons, including the compact settings layout on tablets.
+  await page.locator('.tab[data-page="settings"]').click();
+  await page.locator('[data-setting="display"]').click();
+  await page.locator('#setting-display').waitFor();
+  if(width<=1050){
+   await page.locator('#settingsBack').click();
+   await page.locator('#settingsMenu').waitFor();
+  }
+  await page.locator('.tab[data-page="home"]').click();
+  await page.locator('#home.active').waitFor();
+  const command=async(ch,cmd)=>page.evaluate(async ([ch,cmd])=>{await relay(ch,cmd);return $('modeShort').textContent},[ch,cmd]);
+  assert.equal(await command(1,'OFF'),'Смешанное');
+  assert.equal(await command(2,'OFF'),'Ручное');
+  await command(1,'AUTO');
+  assert.equal(await command(2,'AUTO'),'Автоматика');
+  await page.evaluate(async()=>{await req('/api/lights',{state:'OFF'});await refreshNow()});
+  assert.equal(await page.locator('#modeShort').textContent(),'Пауза');
+  assert.equal(await page.locator('#eveningHomeText').textContent(),'Общая пауза');
+  await page.evaluate(async()=>{await req('/api/lights',{state:'RESUME'});await refreshNow()});
   assert.equal(await page.locator('#pressure').textContent(),'759 мм рт. ст.');
   assert.equal(await page.locator('#demoPressureOut').textContent(),'759 мм рт. ст.');
   assert.equal(await page.evaluate(()=>pressureMmHg(1013.25)),760);
@@ -117,6 +175,10 @@ async function main(){
   assert.equal(await page.locator('#oledPreview').evaluate(c=>{const y=c.height===64?14:0,d=c.getContext('2d').getImageData(64,y,12,16).data;return [...d].filter((v,i)=>i%4===0).every(v=>v<30)}),true,'seconds digits removed');
   await page.locator('button[onclick="previewPage(3)"]').click();
   await page.waitForFunction(()=>oledLive?.hold===0);
+  await page.locator('#oledSize').selectOption('2');
+  assert.equal(await page.locator('.oled-preview-actions button:enabled').count(),0);
+  assert.equal(await page.locator('#wakeOledBtn').isVisible(),false);
+  assert.equal(await page.locator('#oledPreviewNote').textContent(),'Без дисплея');
   await page.locator('#oledSize').selectOption('1');
   await page.locator('[data-preview="2"]').click();
   assert.equal(await page.locator('#oledPreview').getAttribute('height'),'64');
@@ -214,6 +276,7 @@ async function main(){
   await page.evaluate(()=>location.hash='#home');
   await page.locator('#home.active').waitFor();
   assert.equal(await page.locator('.lamp-card').first().isVisible(),false);
+  assert.equal(await page.locator('#modeShort').textContent(),'Мониторинг');
   await layout('weather home');
   assert.deepEqual(errors,[],'admin browser errors '+width);
   // Installer works even if Web Serial or its external script is unavailable.

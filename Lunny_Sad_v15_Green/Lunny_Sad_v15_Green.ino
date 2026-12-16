@@ -857,7 +857,7 @@ void oledCountdownLine(uint8_t y){
   if(!relayState[0]&&!relayState[1]){oledRu(0,y,1,project.plants?"ЛАМПЫ ВЫКЛ":"КАНАЛЫ ВЫКЛ");return;}
   uint32_t left=oledSecondsUntilOff(cachedRtcNow);char b[32];
   if(!clockValid&&!left){oledRu(0,y,1,"НЕТ ВРЕМЕНИ");return;}
-  if(left){snprintf(b,sizeof(b),"ТАЙМЕР %02lu:%02lu",(unsigned long)min(99UL,left/3600UL),(unsigned long)((left%3600UL)/60UL));oledRu(0,y,1,b);}
+  if(left){left+=59;snprintf(b,sizeof(b),"ТАЙМЕР %02lu:%02lu",(unsigned long)min(99UL,left/3600UL),(unsigned long)((left%3600UL)/60UL));oledRu(0,y,1,b);}
   else oledRu(0,y,1,project.plants?"ЛАМПЫ ВКЛ":"КАНАЛЫ ВКЛ");
 }
 bool oledSetupScreen(){return apActive&&!stationReady()&&!setupFinished;}
@@ -927,7 +927,7 @@ const __FlashStringHelper* channelReason(uint8_t ch){
   if(!setupFinished)return F("Завершите первичную настройку");
   if(otaBusy)return F("Обновление прошивки");
   if(lightTestActive())return F("Измерение засветки датчика");
-  if(allLightsPaused)return F("Выключено вручную до следующего дня");
+  if(allLightsPaused)return lightPause.pauseDate==0xFFFFFFFFUL?F("Пауза до ручного возобновления"):F("Общая пауза до следующего дня");
   if(!clockValid&&!relayManual[ch])return F("Установите время контроллера");
   if(relayManual[ch]){
     uint16_t cap=smartCfg.maxMinutes[ch];
@@ -937,6 +937,7 @@ const __FlashStringHelper* channelReason(uint8_t ch){
   DateTime n=cachedRtcNow;
   if(!weeklyScheduleActive(cfg.channels[ch],n,ch))return F("Вне расписания или день выключен");
   if(cfg.channels[ch].mode==1){
+    if(relayCapReached(ch))return F("Достигнут суточный лимит");
     return relayState[ch]?F("Работа по расписанию"):F("Ожидание расписания");
   }
   if(!project.plants)return F("Учёт растений выключен — выберите расписание");
@@ -995,7 +996,7 @@ void writeStatusFields(){
   jsonWriter.format(PSTR(",\"weekday\":%u"),(unsigned)((clockValid)?cachedRtcNow.dayOfTheWeek():0));
   jsonWriter.format(PSTR(",\"lux\":%.1f,\"ahtOK\":%s,\"bmpOK\":%s,\"climateValid\":%s,\"ahtDataValid\":%s,\"bmpDataValid\":%s"),luxValid?luxNow:0.0f,ahtOK?"true":"false",bmpOK?"true":"false",climateValid?"true":"false",ahtDataValid?"true":"false",bmpDataValid?"true":"false");
   jsonWriter.format(PSTR(",\"airTemp\":%.1f,\"airHumidity\":%.1f,\"pressure\":%.1f"),isfinite(airTempC)?airTempC:0.0f,isfinite(airHumidity)?airHumidity:0.0f,isfinite(pressureHpa)?pressureHpa:0.0f);
-  jsonWriter.format(PSTR(",\"allLightsPaused\":%s,\"r1\":%s,\"r2\":%s,\"days1\":%u,\"days2\":%u"),allLightsPaused?"true":"false",relayState[0]?"true":"false",relayState[1]?"true":"false",(unsigned)weekCfg.days[0],(unsigned)weekCfg.days[1]);
+  jsonWriter.format(PSTR(",\"allLightsPaused\":%s,\"manualResume\":%s,\"r1\":%s,\"r2\":%s,\"days1\":%u,\"days2\":%u"),allLightsPaused?"true":"false",lightPause.pauseDate==0xFFFFFFFFUL?"true":"false",relayState[0]?"true":"false",relayState[1]?"true":"false",(unsigned)weekCfg.days[0],(unsigned)weekCfg.days[1]);
   for(uint8_t ch=0;ch<2;ch++){
     jsonWriter.format(PSTR(",\"start%u\":"),(unsigned)(ch+1));jsonWriter.jsonString(start[ch]);
     jsonWriter.format(PSTR(",\"end%u\":"),(unsigned)(ch+1));jsonWriter.jsonString(finish[ch]);
@@ -1202,7 +1203,7 @@ void oledViewApi(){
   }
   uint32_t elapsed=millis()-oledManualAt;
   uint32_t left=oledManualView&&elapsed<OLED_VIEW_MS?(OLED_VIEW_MS-elapsed+999)/1000:0;
-  char json[256];snprintf(json,sizeof(json),"{\"ip\":\"%s\",\"sta\":%s,\"page\":%u,\"hold\":%lu,\"awake\":%s,\"splash\":%s,\"setup\":%s,\"second\":%u,\"time\":\"%02u:%02u:%02u\",\"valid\":%s}",currentIp().c_str(),stationReady()?"true":"false",(unsigned)oledVisiblePage(),(unsigned long)left,oledAwake?"true":"false",oledSplashActive()?"true":"false",oledSetupScreen()?"true":"false",(unsigned)cachedRtcNow.second(),(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second(),clockValid?"true":"false");
+  char json[288];snprintf(json,sizeof(json),"{\"ip\":\"%s\",\"sta\":%s,\"page\":%u,\"hold\":%lu,\"awake\":%s,\"night\":%s,\"timer\":%lu,\"splash\":%s,\"setup\":%s,\"second\":%u,\"time\":\"%02u:%02u:%02u\",\"valid\":%s}",currentIp().c_str(),stationReady()?"true":"false",(unsigned)oledVisiblePage(),(unsigned long)left,oledAwake?"true":"false",oledNightActive()?"true":"false",(unsigned long)oledSecondsUntilOff(cachedRtcNow),oledSplashActive()?"true":"false",oledSetupScreen()?"true":"false",(unsigned)cachedRtcNow.second(),(unsigned)cachedRtcNow.hour(),(unsigned)cachedRtcNow.minute(),(unsigned)cachedRtcNow.second(),clockValid?"true":"false");
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json; charset=utf-8",json);
 }
 
@@ -1398,10 +1399,10 @@ void setupApi(){
  server.on("/api/lights",HTTP_POST,[]{if(!authorizeWeb())return;String action=server.arg("state");if(action=="OFF"){
    allLightsPaused=true;lightPause.pauseDate=(clockValid)?dateKey(cachedRtcNow):0xFFFFFFFFUL;
    clearManualOverride(0);clearManualOverride(1);luxDemand[0]=luxDemand[1]=false;allOff();relayAccountingAt=millis();saveLightPause();
-   server.send(200,"text/plain; charset=utf-8","Обе фитолампы выключены. Автоматика остановлена до следующего дня.");return;
+   server.send(200,"text/plain; charset=utf-8",clockValid?"Автоматика остановлена до следующего дня.":"Пауза до ручного возобновления.");return;
   }if(action=="RESUME"){
    allLightsPaused=false;lightPause.pauseDate=0;saveLightPause();clearManualOverride(0);clearManualOverride(1);luxDemand[0]=luxDemand[1]=false;automationPending=true;
-   server.send(200,"text/plain; charset=utf-8",String((!clockValid||!sensorOK||!luxValid)?"Блокировка снята. Реле останутся выключенными до восстановления времени и датчика света.":"Блокировка снята. Управление возвращено расписанию."));return;
+   server.send(200,"text/plain; charset=utf-8",clockValid?"Пауза снята. Управление возвращено автоматике.":"Пауза снята. Для автоматики установите время.");return;
   }errorApi(400,"Неизвестная команда управления лампами.");});
  server.on("/api/oled",HTTP_POST,[]{
    if(!authorizeWeb())return;
@@ -1443,7 +1444,8 @@ void setupApi(){
  server.on("/api/oled/view",HTTP_GET,oledViewApi);server.on("/api/oled/view",HTTP_POST,oledViewApi);
  server.on("/api/oled/wake",HTTP_POST,[]{
    if(!authorizeWeb())return;
-   if(oledOK)wakeOLED();
+   if(!oledOK){errorApi(409,"OLED не подключён");return;}
+   wakeOLED();
    server.send(200,"text/plain; charset=utf-8","Команда включения экрана принята.");
  });
  server.on("/api/plant/add",HTTP_POST,[]{if(!authorizeWeb())return;
@@ -1571,7 +1573,7 @@ void setup(){
   Serial.printf("Boot ready: %lu ms, free heap: %u bytes\n",millis(),ESP.getFreeHeap());
   // First normal OLED frame is drawn by loop() after setup has returned.
   oledRedrawPending=true;
-  Serial.println();Serial.println(F("Lunny Sad v19.0.13 / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
+  Serial.println();Serial.println(F("Lunny Sad v19.0.14 / MOBILE SETUP / LOCAL OTA ready"));Serial.print(F("Wi-Fi SSID: "));Serial.println(cfg.wifiSsid);Serial.print(F("OLED I2C: 0x"));Serial.println(oledI2CAddress,HEX);Serial.print(F("DS3231: "));Serial.println(rtcOK?(rtcTimeValid?"DETECTED / TIME VALID":"DETECTED / TIME NOT SET"):"NOT FOUND AT 0x68");Serial.print(F("BH1750: "));Serial.println(sensorOK?"DETECTED":"NOT CONNECTED (optional)");Serial.print(F("IP: "));Serial.println(currentIp());Serial.println(F("OLED transfer: no-yield I2C writer enabled"));
 }
 void recoverSensors(uint32_t now){
   if(otaBusy||now-sensorRetryAt<5000UL)return;
@@ -1612,7 +1614,9 @@ void loop(){
   if(pendingReboot&&(long)(now-pendingRebootAt)>=0){ESP.restart();}
   if(panelSettingsDirty && now-panelSettingsChangedAt>=2000UL)savePanelSettings();
   // Apply queued OLED commands only in the Arduino loop task (CONT context).
-  if(oledReinitPending){oledReinitPending=false;initOLED();}
+  // initOLED resets activity timestamps after I2C setup. Don't compare them
+  // with an earlier loop timestamp (unsigned subtraction would wrap).
+  if(oledReinitPending){oledReinitPending=false;initOLED();now=millis();}
   if(oledWakePending){
     oledWakePending=false;
     if(oledOK){oled.ssd1306_command(SSD1306_DISPLAYON);oledFrameValid=false;oledRedrawPending=true;}

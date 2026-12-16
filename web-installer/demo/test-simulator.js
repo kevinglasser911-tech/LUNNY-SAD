@@ -89,3 +89,52 @@ display.setEnvironment('oled',false);assert.throws(()=>display.request('/api/ole
 display.setEnvironment('wifi','AP');assert.equal(view().sta,false);assert.equal(view().ip,'192.168.4.1');
 display.setEnvironment('wifi','HOME');assert.equal(view().sta,true);assert.equal(view().ip,'192.0.2.18');
 console.log('OLED live view: seconds, temporary pages, timeout, restore, splash and network passed.');
+
+{
+ let t=0;
+ const model=globalThis.LunnyDemo.create({now:()=>t});
+ const state=()=>JSON.parse(model.request('/api/status'));
+ const setTime=minutes=>model.setEnvironment('timeMinute',minutes);
+ const schedule={ch:1,start:'22:00',end:'02:00',days:2,luxOn:1000,luxOff:2000,maxMinutes:0,mode:1};
+ model.request('/api/schedule',schedule);
+ setTime(21*60+59);
+ model.request('/api/relay',{ch:1,state:'ON'});
+ assert.equal(state().manual1,true);
+ assert.equal(state().oledTimerSec,60);
+ t+=60000;
+ assert.equal(state().manual1,false);
+ assert.equal(state().r1,true);
+ model.request('/api/lights',{state:'OFF'});
+ t+=2*3600000;
+ assert.equal(state().allLightsPaused,true,'keep Monday night pause after midnight');
+ t+=2*3600000;
+ assert.equal(state().allLightsPaused,false);
+ model.setEnvironment('clockValid',false);
+ model.request('/api/lights',{state:'OFF'});
+ model.setEnvironment('clockValid',true);
+ t+=86400000;
+ assert.equal(state().manualResume,true,'no automatic resume without a known pause date');
+ model.request('/api/lights',{state:'RESUME'});
+ model.request('/api/relay',{ch:1,state:'ON',minutes:15});
+ assert.equal(state().timer1,900);
+ model.request('/api/schedule',schedule);
+ assert.equal(state().timer1,0);
+ assert.equal(state().manual1,false);
+ console.log('Manual boundaries, pause across midnight, manual resume and schedule changes passed.');
+}
+{
+ let t=0;
+ const model=globalThis.LunnyDemo.create({now:()=>t});
+ const view=()=>JSON.parse(model.request('/api/oled/view'));
+ model.request('/api/oled',{size:0,address:0,showIP:1,flip:0,skipMissing:1,countdown:1,brightness:100,splash:1,pageMode:3,rotateSeconds:7,sleepMinutes:1,nightEnabled:1,nightBrightness:24,nightStart:22,nightEnd:7});
+ model.setEnvironment('sensor',false);t+=7000;
+ assert.equal(view().page,2);
+ model.setEnvironment('aht',false);model.setEnvironment('bmp',false);
+ assert.equal(view().page,0);
+ model.setEnvironment('timeMinute',22*60);assert.equal(view().night,true);
+ model.setEnvironment('timeMinute',7*60);assert.equal(view().night,false);
+ t+=60000;assert.equal(view().awake,false);
+ model.request('/api/oled/wake');assert.equal(view().awake,true);
+ model.setEnvironment('oled',false);assert.throws(()=>model.request('/api/oled/wake'));
+ console.log('OLED page skipping, night interval, sleep, wake and disconnect passed.');
+}

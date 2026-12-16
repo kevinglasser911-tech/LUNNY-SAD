@@ -40,7 +40,7 @@ function initial(now,legacy=false){
        {id:2,name:'Фиалка (сенполия)',goal:90000,dose:61200,factor:1,channel:2,active:true,percent:68},
        {id:3,name:'Орхидея фаленопсис',goal:78000,dose:38200,factor:1,channel:1,active:true,percent:49}
      ]},
-   timers:[0,0],used:[205*60,125*60],demand:[true,false],clockValid:true,
+   pauseDay:null,timers:[0,0],used:[205*60,125*60],demand:[true,false],clockValid:true,
    journal:[[16,0,Math.floor(start/1000)],[1,0,Math.floor(start/1000)],[5,0,Math.floor(start/1000)],[11,0,Math.floor(start/1000)]],
    history:Array.from({length:24},(_,i)=>[i*1800,Math.round((1200+4200*Math.max(0,Math.sin(i/23*Math.PI)))/10),Math.round(220+18*Math.sin(i/23*Math.PI)),Math.round(58-8*Math.sin(i/23*Math.PI)),1011+Math.round(Math.sin(i/7)),15]),
    lastHistory:0,oledTouch:now,oledView:null,oledViewAt:now,oledSplashUntil:0,oledRotateAt:now,day:localDate(new Date(start)).slice(0,10)};
@@ -56,11 +56,32 @@ function create(options={}){
   if(a<b)return !!(mask&(1<<day))&&t>=a&&t<b;
   return (t>=a&&!!(mask&(1<<day)))||(t<b&&!!(mask&(1<<((day+6)%7))));
  };
+ // Match the controller's wall-clock overrides and independent duration timers.
+ function boundary(ch,d){
+  const c=m.cfg,start=minute(c['start'+ch]),end=minute(c['end'+ch]);
+  const nowMin=d.getHours()*60+d.getMinutes();
+  const delta=v=>(v-nowMin+1440)%1440||1440;
+  const minutes=start===end?1440-nowMin:Math.min(delta(start),delta(end));
+  return Math.floor(d.getTime()/1000)+minutes*60-d.getSeconds();
+ }
+ function clearManual(ch){
+  const c=m.cfg;
+  c['manual'+ch]=c['manualOn'+ch]=false;
+  c['manualUntil'+ch]=m.timers[ch-1]=0;
+ }
+ function inheritedOvernight(ch,d){
+  const c=m.cfg,start=minute(c['start'+ch]),end=minute(c['end'+ch]);
+  return start>end&&d.getHours()*60+d.getMinutes()<end&&schedule(ch,d);
+ }
  function tick(){
   const t=now(),dt=Math.max(0,Math.min(120,(t-m.updated)/1000));
   m.virtual+=Math.max(0,t-m.updated);m.updated=t;
   const c=m.cfg,d=new Date(m.virtual);
   const day=localDate(d).slice(0,10);if(m.clockValid&&day>m.day){m.day=day;m.used=[0,0];c.plants.forEach(p=>p.dose=0);m.demand=[false,false];c.eveningLatched=false;m.duskAt=null}
+  if(m.clockValid&&c.allLightsPaused&&m.pauseDay&&day>m.pauseDay&&![1,2].some(ch=>inheritedOvernight(ch,d))){
+   c.allLightsPaused=false;m.pauseDay=null;event(14);
+  }
+  c.manualResume=c.allLightsPaused&&!m.pauseDay;
   c.rtc=m.clockValid;c.time=m.clockValid?clockText(d):'--:--:--';c.weekday=d.getDay();
   c.rtcFound=m.connected.rtc;c.rtcValid=m.connected.rtc&&m.clockValid;
   c.clockSource=!m.clockValid?0:c.clockMode===1?3:c.clockMode===2?2:c.clockMode===3?1:m.connected.rtc?1:c.wifi==='HOME+NET'?2:3;
@@ -97,7 +118,8 @@ function create(options={}){
    const i=ch-1;
    if(c['r'+ch])m.used[i]+=dt;
    c['usedMin'+ch]=Math.floor(m.used[i]/60);
-   if(m.timers[i]&&t>=m.timers[i]){m.timers[i]=0;c['manual'+ch]=false;c['manualOn'+ch]=false}
+   const until=c['manualUntil'+ch];
+   if((m.timers[i]&&t>=m.timers[i])||(m.clockValid&&until&&m.virtual>=until*1000))clearManual(ch);
    c['timer'+ch]=m.timers[i]?Math.max(0,Math.ceil((m.timers[i]-t)/1000)):0;
    const limit=c['maxMin'+ch]>0&&m.used[i]>=c['maxMin'+ch]*60;
    const mode=c['autoMode'+ch],smart=mode===0,manual=c['manual'+ch];
@@ -127,7 +149,12 @@ function create(options={}){
    if(c.project.plants&&(c.project.channels&(1<<(p.channel-1)))&&p.active&&m.clockValid&&day===m.day&&!active)p.dose=Math.min(200000000,round(p.dose+c['plantLux'+p.channel]*p.factor*dt/3600));
    p.percent=clamp(Math.round(p.dose/p.goal*100),0,100);
   }
-  const ends=[c.timer1,c.timer2].filter(v=>v>0);c.oledTimerSec=ends.length?Math.min(...ends):0;
+  const ends=[1,2].filter(ch=>c['r'+ch]).map(ch=>{
+   if(c['timer'+ch])return c['timer'+ch];
+   if(!m.clockValid)return 0;
+   return (c['manual'+ch]?c['manualUntil'+ch]:boundary(ch,d))-Math.floor(m.virtual/1000);
+  }).filter(v=>v>0);
+  c.oledTimerSec=ends.length?Math.min(...ends):0;
   c.lux=c.sensor?round(clamp((m.rawLux+m.roomLux+(c.r1?m.physicalSpill1:0)+(c.r2?m.physicalSpill2:0))*c.calLux/100,0,99999)):0;
   c.count=c.plants.length;
  }
@@ -149,7 +176,7 @@ function create(options={}){
      if(!data)return JSON.stringify({...c.project,name1:c.lampName1,name2:c.lampName2});
      const p=validateProject(data),change=p.channels!==c.project.channels||p.plants!==c.project.plants;
      if(change&&String(data.confirm)!=='1')throw Error('Подтвердите остановку оборудования');
-     if(change){c.allLightsPaused=true;c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0];m.test.stage=0;m.duskAt=null;}
+     if(change){c.allLightsPaused=true;m.pauseDay=null;clearManual(1);clearManual(2);m.test.stage=0;m.duskAt=null;}
      c.project=p;c.lampName1=p.name1;c.lampName2=p.name2;c.profileRev++;changed();return JSON.stringify(p);
    }
    case '/api/light-test':{
@@ -178,9 +205,17 @@ function create(options={}){
     const ch=num(data.ch,1,2,true),cmd=data.state;if(!['ON','OFF','AUTO'].includes(cmd))throw Error('Неизвестная команда');
     if(!(c.project.channels&(1<<(ch-1)))&&cmd!=='OFF')throw Error('Канал отключён');if(cmd==='ON'&&c.allLightsPaused)throw Error('Сначала снимите общую паузу');
     if(cmd==='ON'&&c['maxMin'+ch]&&m.used[ch-1]>=c['maxMin'+ch]*60)throw Error('Суточный лимит достигнут');
-    c['manual'+ch]=cmd!=='AUTO';c['manualOn'+ch]=cmd==='ON';const mins=num(data.minutes??0,0,120,true);m.timers[ch-1]=cmd==='ON'&&mins?now()+mins*60000:0;tick();return 'Демо: команда выполнена';
+    const mins=num(data.minutes??0,0,120,true);
+    clearManual(ch);
+    if(cmd!=='AUTO'){
+     c['manual'+ch]=true;c['manualOn'+ch]=cmd==='ON';
+     if(cmd==='ON'&&mins)m.timers[ch-1]=now()+mins*60000;
+     else if(m.clockValid)c['manualUntil'+ch]=boundary(ch,new Date(m.virtual));
+    }
+    tick();return 'Демо: команда выполнена';
    }
-   case '/api/lights':if(!['OFF','RESUME'].includes(data.state))throw Error('Команда');c.allLightsPaused=data.state==='OFF';if(c.allLightsPaused){c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0]}event(c.allLightsPaused?15:14);return changed();
+   case '/api/lights':if(!['OFF','RESUME'].includes(data.state))throw Error('Команда');c.allLightsPaused=data.state==='OFF';m.pauseDay=c.allLightsPaused&&m.clockValid?localDate(new Date(m.virtual)).slice(0,10):null;
+    clearManual(1);clearManual(2);event(c.allLightsPaused?15:14);return changed();
    case '/api/plant/add':if(c.plants.length>=30)throw Error('Достигнут лимит 30 растений');c.plants.push({id:m.nextId++,...plantData(data),dose:0,percent:0});return changed();
    case '/api/plant/edit':{const p=c.plants.find(x=>x.id===Number(data.id));if(!p)throw Error('Растение не найдено');Object.assign(p,plantData(data));return changed()}
    case '/api/plant/delete':{const id=Number(data.id);if(!c.plants.some(x=>x.id===id))throw Error('Растение не найдено');c.plants=c.plants.filter(p=>p.id!==id);return changed()}
@@ -190,6 +225,7 @@ function create(options={}){
     if(!re.test(data.start)||!re.test(data.end))throw Error('Некорректное время');
     const on=num(data.luxOn,50,30000,true),off=num(data.luxOff,on+1,40000,true),mode=num(data.mode,0,2,true);if(mode===2&&(minute(data.start)>c.eveningLatest||minute(data.end)<=c.eveningLatest))throw Error('Интервал должен включать крайнее время досвета');
     Object.assign(c,{['start'+ch]:data.start,['end'+ch]:data.end,['days'+ch]:num(data.days,0,127,true),['luxOn'+ch]:on,['luxOff'+ch]:off,['maxMin'+ch]:num(data.maxMinutes,0,1440,true),['modeSmart'+ch]:mode!==1,['autoMode'+ch]:mode});
+    clearManual(ch);m.demand[ch-1]=false;
     return changed();
    }
    case '/api/oled':{
@@ -199,9 +235,9 @@ function create(options={}){
    }
    case '/api/oled/view':{
     if(data){if(!c.oled)throw Error('OLED не подключён');const page=num(data.page,0,4,true);m.oledView=page<3?page:null;m.oledViewAt=now();m.oledRotateAt=now();m.oledSplashUntil=page===4?now()+3500:0;c.oledAwake=true;m.oledTouch=now();tick()}
-    return JSON.stringify({ip:c.ip,sta:c.wifi!=='AP',page:c.oledCurrentPage,hold:m.oledView===null?0:Math.max(0,Math.ceil((60000-(now()-m.oledViewAt))/1000)),awake:c.oledAwake,splash:now()<m.oledSplashUntil,setup:false,second:new Date(m.virtual).getSeconds(),time:c.time,valid:c.rtc});
+    return JSON.stringify({ip:c.ip,sta:c.wifi!=='AP',page:c.oledCurrentPage,hold:m.oledView===null?0:Math.max(0,Math.ceil((60000-(now()-m.oledViewAt))/1000)),awake:c.oledAwake,night:c.oledNightActive,timer:c.oledTimerSec,splash:now()<m.oledSplashUntil,setup:false,second:new Date(m.virtual).getSeconds(),time:c.time,valid:c.rtc});
    }
-   case '/api/oled/wake':c.oledAwake=true;m.oledTouch=now();return changed();
+   case '/api/oled/wake':if(!c.oled)throw Error('OLED не подключён');c.oledAwake=true;m.oledTouch=now();return 'Демо: экран включён';
    case '/api/light-estimate':{const a=num(data.spill1??c.spill1,0,99999,true),b=num(data.spill2??c.spill2,0,99999,true);if(a!==c.spill1)c.spillCalibrated&=~1;if(b!==c.spill2)c.spillCalibrated&=~2;Object.assign(c,{ambientPercent:num(data.ambientPercent,0,100),lampLux1:num(data.lampLux1,0,30000),lampLux2:num(data.lampLux2,0,30000),spill1:a,spill2:b});return changed();}
    case '/api/clockmode':c.clockMode=num(data.mode,0,3,true);m.clockValid=c.clockMode!==3||m.connected.rtc;return changed();
    case '/api/clock':{const d=new Date(data.local);if(!Number.isFinite(d.getTime()))throw Error('Некорректное время');m.virtual=d.getTime();m.clockValid=true;c.clockMode=1;return changed()}
@@ -210,7 +246,7 @@ function create(options={}){
     const names=[clean(data.name1),clean(data.name2)];if(names.some(n=>new TextEncoder().encode(n).length>47))throw Error('Название слишком длинное');
     Object.assign(c,{lampName1:names[0],lampName2:names[1],calLux:num(data.lux,25,200,true),calTemp:num(data.temp,-10,10),calHumidity:num(data.humidity,-20,20),calPressure:num(data.pressure,-50,50)});return changed();
    }
-   case '/api/reboot':c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0];m.boot=now();m.journal=[];m.history=[];c.resetReason='Демо: программный перезапуск';event(16);tick();return 'Демо: перезапуск';
+   case '/api/reboot':clearManual(1);clearManual(2);m.boot=now();m.journal=[];m.history=[];c.resetReason='Демо: программный перезапуск';event(16);tick();return 'Демо: перезапуск';
    case '/api/factory-reset':if(data?.confirm!=='RESET')throw Error('Сброс не подтверждён');m=initial(now(),!!options.legacy);return 'Демо: исходные данные восстановлены';
    case '/api/backup':return snapshot();
    default:throw Error('Эта функция не подключена в деморежиме');
@@ -234,7 +270,7 @@ function create(options={}){
    const keys=['eveningEarliest','eveningLatest','eveningThreshold','eveningConfirm','ambientPercent','lampLux1','lampLux2','spill1','spill2','spillCalibrated','lampName1','lampName2','calLux','calTemp','calHumidity','calPressure','clockMode','tz','plants'];
    for(let ch=1;ch<=2;ch++)for(const k of ['start','end','days','luxOn','luxOff','maxMin','modeSmart','autoMode'])keys.push(k+ch);
    for(const k of Object.keys(oled))keys.push('oled'+k[0].toUpperCase()+k.slice(1));
-   for(const k of keys)c[k]=restored[k];if(p.project){const next=validateProject({...p.project,name1:c.lampName1,name2:c.lampName2});if(next.channels!==c.project.channels||next.plants!==c.project.plants)c.allLightsPaused=true;c.project=next;c.profileRev++}m.nextId=Math.max(0,...c.plants.map(x=>x.id))+1;c.manual1=c.manual2=c.manualOn1=c.manualOn2=false;m.timers=[0,0];changed();return 'Демо: резервная копия восстановлена';
+   for(const k of keys)c[k]=restored[k];if(p.project){const next=validateProject({...p.project,name1:c.lampName1,name2:c.lampName2});if(next.channels!==c.project.channels||next.plants!==c.project.plants){c.allLightsPaused=true;m.pauseDay=null;}c.project=next;c.profileRev++}m.nextId=Math.max(0,...c.plants.map(x=>x.id))+1;clearManual(1);clearManual(2);changed();return 'Демо: резервная копия восстановлена';
   }catch(e){m=old;throw e}
  }
  function setEnvironment(key,value){

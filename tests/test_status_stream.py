@@ -46,6 +46,7 @@ struct Config {char wifiSsid[33]="WiFi \"test\"";char timezone[48]="CET-1CEST";C
 struct {uint8_t mode=0;} clockCfg;
 struct {uint8_t days[2]={127,127};} weekCfg;
 struct {unsigned luxOn[2]={2500,2500},luxOff[2]={3500,3500},maxMinutes[2]={360,360};uint32_t dailySeconds[2]={300,120};} smartCfg;
+struct {uint32_t pauseDate=0;} lightPause;
 struct {uint8_t showCountdown=1,brightness=180,splash=1;} oledCfg;
 struct {uint8_t pageMode=0,rotateSeconds=7,sleepMinutes=0,nightEnabled=0,nightBrightness=24,nightStart=22,nightEnd=7;} oledAdv;
 struct {uint16_t earliest=900,latest=1080,threshold=300;uint8_t confirmMinutes=15;} evening;
